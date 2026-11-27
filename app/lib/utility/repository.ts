@@ -755,6 +755,36 @@ export async function loadAdminMeters(): Promise<UtilityMeter[]> {
   return loadMappedMeters(supabase);
 }
 
+export async function loadClientForReadingEmail(
+  clientId: string,
+): Promise<{ client: UtilityClient; meters: UtilityMeter[] } | null> {
+  requireDb();
+  const supabase = createAdminClient();
+  const clientResult = await supabase
+    .from("clients")
+    .select(CLIENT_SELECT_COLUMNS)
+    .eq("id", clientId)
+    .maybeSingle();
+
+  if (clientResult.error) {
+    throw new Error(clientResult.error.message || "Neizdevās nolasīt klientu.");
+  }
+
+  if (!clientResult.data) {
+    return null;
+  }
+
+  const meterRows = await queryMeterRows(supabase, async (columns) =>
+    supabase.from("meters").select(columns).eq("client_id", clientId).order("number"),
+  );
+  const meters = meterRows.map(mapMeter);
+
+  return {
+    client: mapClientRow(clientResult.data as ClientRow, meters.map((meter) => meter.id)),
+    meters,
+  };
+}
+
 export async function loadAdminSettings(): Promise<AdminContactSettings> {
   requireDb();
   const supabase = createAdminClient();

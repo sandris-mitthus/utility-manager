@@ -34,6 +34,12 @@ export const whatsappTestMessageSchema = z.object({
   to: z.string().trim().max(40).optional(),
 });
 
+export const clientDemoEmailSchema = z.object({
+  clientId: z.string().uuid(),
+  to: z.string().trim().email().max(320),
+  origin: z.string().trim().max(300).optional(),
+});
+
 export const utilityClientSchema = z.object({
   id: z.string().uuid(),
   clientNumber: z.string().trim().min(1).max(80),

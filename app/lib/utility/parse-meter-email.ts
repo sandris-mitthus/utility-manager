@@ -1,11 +1,11 @@
 import type { ParsedEmailReading, ParsedMeterEmail } from "@/app/lib/utility/types";
 
 /** Palielini, kad mainās parsēšanas loģika — vecie ieraksti tiks droši pārparsēti. */
-export const EMAIL_PARSE_VERSION = 4;
+export const EMAIL_PARSE_VERSION = 5;
 
 const CLIENT_NUMBER_PATTERNS = [
   /(\d{2,6})\s*\(\s*klienta\s*nr\.?\s*\)/gi,
-  /klienta\s*(?:nr\.?|numurs)\s*:?\s*(\d{2,6})/gi,
+  /klienta\s*(?:nr\.?|numurs|kods)\s*:?\s*(\d{2,8}[A-Za-z0-9-]*)/gi,
   /klienta\s*nr\.?\s+(\d{2,6})\b/gi,
   /\bkl\.?\s*nr\.?\s*\.?(\d{2,6})\b/gi,
   /\bklients?\s+(\d{2,6})\b/gi,
@@ -190,25 +190,21 @@ function extractColonStructuredData(text: string): {
     const rawValue = match[2].trim();
     const normalizedLabel = normalizeForMatch(rawLabel);
 
-    const clientInLabel = normalizedLabel.match(
-      /^klienta\s*(?:nr\.?|numurs)\s*:?\s*(\d{2,6})\s*$/,
-    );
-    if (clientInLabel?.[1]) {
-      clientNumber = clientInLabel[1];
-      continue;
-    }
-
-    if (/^klienta\s*(?:nr\.?|numurs)\s*$/.test(normalizedLabel)) {
-      const numberMatch = rawValue.match(/(\d{2,6})/);
-      if (numberMatch?.[1]) {
-        clientNumber = numberMatch[1];
+    if (/^klienta\s*(?:nr\.?|numurs|kods)\b/.test(normalizedLabel)) {
+      const code = rawValue.match(/(\d{2,8}[A-Za-z0-9-]*)/);
+      if (code?.[1]) {
+        clientNumber = code[1];
       }
       continue;
     }
 
-    if (/^klienta\s*(?:nr|numurs)/.test(normalizedLabel)) {
-      continue;
-    }
+    const identity = rawLabel.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+    const labelSource = identity?.[1]?.trim() || rawLabel;
+    const meterNumber = identity?.[2]
+      ?.split(/\s+-\s+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .at(-1);
 
     const rangeMatch = rawValue.match(
       new RegExp(`^${READING_CAPTURE}\\s*[-–]\\s*${READING_CAPTURE}$`),
@@ -218,7 +214,8 @@ function extractColonStructuredData(text: string): {
       const currentValue = parseNumericToken(rangeMatch[2]);
       if (currentValue !== null) {
         readings.push({
-          label: canonicalReadingLabel(rawLabel),
+          label: canonicalReadingLabel(labelSource),
+          meterNumber,
           previousValue: previousValue ?? undefined,
           currentValue,
         });
@@ -232,7 +229,8 @@ function extractColonStructuredData(text: string): {
     }
 
     readings.push({
-      label: canonicalReadingLabel(rawLabel),
+      label: canonicalReadingLabel(labelSource),
+      meterNumber,
       currentValue: value,
     });
   }

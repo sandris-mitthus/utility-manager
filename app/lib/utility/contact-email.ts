@@ -39,11 +39,25 @@ function notificationText(input: SubmissionNotificationInput): { subject: string
   };
 }
 
-async function sendWithResend(
-  input: SubmissionNotificationInput,
-  credentials: { fromEmail: string; apiKey: string; replyToEmail: string },
-): Promise<void> {
-  const message = notificationText(input);
+type ResendCredentials = { fromEmail: string; apiKey: string; replyToEmail: string };
+
+type ResendMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+};
+
+function formatClientFrom(fromEmail: string): string {
+  const trimmed = fromEmail.trim();
+  if (trimmed.includes("<") || trimmed.includes(" ")) {
+    return trimmed;
+  }
+
+  return `Utility Manager <${trimmed}>`;
+}
+
+async function postResendEmail(credentials: ResendCredentials, message: ResendMessage): Promise<void> {
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -52,16 +66,43 @@ async function sendWithResend(
     },
     body: JSON.stringify({
       from: credentials.fromEmail,
-      to: input.to,
+      to: message.to,
       ...(credentials.replyToEmail ? { reply_to: credentials.replyToEmail } : {}),
       subject: message.subject,
       text: message.text,
+      ...(message.html ? { html: message.html } : {}),
     }),
   });
 
   if (!response.ok) {
-    throw new Error("Resend neizdevās nosūtīt e-pastu.");
+    const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+    const detail = payload?.message?.trim().slice(0, 300);
+    throw new Error(detail || "Resend neizdevās nosūtīt e-pastu.");
   }
+}
+
+async function sendWithResend(
+  input: SubmissionNotificationInput,
+  credentials: ResendCredentials,
+): Promise<void> {
+  const message = notificationText(input);
+  await postResendEmail(credentials, {
+    to: input.to,
+    subject: message.subject,
+    text: message.text,
+  });
+}
+
+export async function sendResendEmail(message: ResendMessage): Promise<void> {
+  const credentials = await getResendCredentials();
+  if (!credentials) {
+    throw new Error("Resend nav ieslēgts. Ieslēdziet to sadaļā Integrācijas.");
+  }
+
+  await postResendEmail(
+    { ...credentials, fromEmail: formatClientFrom(credentials.fromEmail) },
+    message,
+  );
 }
 
 export async function sendSubmissionNotificationEmail(

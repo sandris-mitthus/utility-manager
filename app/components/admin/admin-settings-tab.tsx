@@ -17,6 +17,7 @@ import { IconCalendar, IconMessage, IconPhone, IconSave } from "@/app/components
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
+import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
 
 type FeedbackState = {
   message: string;
@@ -60,7 +61,7 @@ export function AdminSettingsTab() {
   }
 
   return (
-    <>
+    <div className="space-y-6">
       <form onSubmit={handleSubmit} className={`${cardClassName} space-y-4`}>
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
@@ -165,6 +166,8 @@ Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`}
         </div>
       </form>
 
+      <AdminDemoEmailCard />
+
       {feedback ? (
         <FeedbackToast
           message={feedback.message}
@@ -172,6 +175,6 @@ Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`}
           onDismiss={() => setFeedback(null)}
         />
       ) : null}
-    </>
+    </div>
   );
 }
