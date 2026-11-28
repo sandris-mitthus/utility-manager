@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.36` (see [Changelog](#changelog))
+**Current version:** `1.0.37` (see [Changelog](#changelog))
 
 ---
 
@@ -360,6 +360,10 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.37
+
+- **Demo e-pasts** — poga **Kopēt** ieliek rādījumu tekstu starpliktuvē un vairs neatver klienta lapu; uz lapu ved tikai **Nodot rādījumus**
 
 ### v1.0.36
 

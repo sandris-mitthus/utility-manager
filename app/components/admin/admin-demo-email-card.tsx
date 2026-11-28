@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import { ActionButton } from "@/app/components/ui/action-button";
 import { FeedbackToast, type FeedbackToastVariant } from "@/app/components/ui/feedback-toast";
@@ -79,6 +79,64 @@ function DemoEmailPreviewModal({
     window.setTimeout(() => setCopied(false), 2000);
   }
 
+  function onPreviewLoad(event: SyntheticEvent<HTMLIFrameElement>) {
+    const doc = event.currentTarget.contentDocument;
+    const button = doc?.getElementById("copy-readings");
+    if (!doc || !button || button.dataset.copyBound === "1") {
+      return;
+    }
+
+    button.dataset.copyBound = "1";
+    button.addEventListener("click", (clickEvent) => {
+      clickEvent.preventDefault();
+      clickEvent.stopPropagation();
+      const area = doc.createElement("textarea");
+      area.value = preview.replyText;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "0";
+      area.style.top = "0";
+      doc.body.appendChild(area);
+      area.focus();
+      area.select();
+      let ok = false;
+      try {
+        ok = doc.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      area.remove();
+
+      const label = doc.getElementById("copy-readings-label");
+      if (ok) {
+        if (label) {
+          label.textContent = "Nokopēts";
+        }
+        setCopied(true);
+        window.setTimeout(() => {
+          setCopied(false);
+          if (label) {
+            label.textContent = "Kopēt";
+          }
+        }, 2000);
+        return;
+      }
+
+      void navigator.clipboard.writeText(preview.replyText).then(() => {
+        if (label) {
+          label.textContent = "Nokopēts";
+        }
+        setCopied(true);
+        window.setTimeout(() => {
+          setCopied(false);
+          if (label) {
+            label.textContent = "Kopēt";
+          }
+        }, 2000);
+      }).catch(() => undefined);
+    });
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -111,8 +169,9 @@ function DemoEmailPreviewModal({
         <div className="min-h-0 flex-1 px-6 py-5">
           <iframe
             title="E-pasta HTML priekšskatījums"
-            sandbox="allow-scripts allow-same-origin allow-popups"
+            sandbox="allow-scripts allow-same-origin"
             srcDoc={preview.html}
+            onLoad={onPreviewLoad}
             className="h-full w-full rounded-lg border border-zinc-200 bg-zinc-100"
           />
         </div>

@@ -212,6 +212,7 @@ function copyScript(replyText: string): string {
 
         button.addEventListener("click", function (event) {
           event.preventDefault();
+          event.stopPropagation();
           if (copyWithTextarea()) {
             markCopied();
             return;
@@ -262,7 +263,6 @@ export function applyClientToEmailDesign(
   const readingUrl = input.client.publicToken.trim()
     ? buildClientReadingUrl(input.client.publicToken.trim(), siteOrigin)
     : "";
-  const copyUrl = readingUrl ? `${readingUrl}#atbilde` : "#atbilde";
 
   const cellPattern = /(<td id="readings-template"[^>]*>)[\s\S]*?(<\/td>)/;
   if (!cellPattern.test(templateHtml)) {
@@ -285,16 +285,6 @@ export function applyClientToEmailDesign(
       `$1${escapeHtml(readingUrl)}$2`,
     );
   }
-
-  html = html.replace("cursor:pointer;", "cursor:pointer;text-decoration:none;");
-  html = html.replace(
-    `<button type="button" id="copy-readings"`,
-    `<a id="copy-readings" href="${escapeHtml(copyUrl)}"`,
-  );
-  html = html.replace(
-    /(id="copy-readings-label">Kopēt<\/span>\s*)<\/button>/,
-    "$1</a>",
-  );
 
   if (!/<script>[\s\S]*?<\/script>/.test(html)) {
     throw new Error("email-design.html nav kopēšanas teksta.");
