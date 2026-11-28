@@ -34,6 +34,33 @@ function isClientCodeLine(label: string): boolean {
   return /^klienta\s*(kods|numurs|nr\.?)\b/i.test(withoutDiacritics(label).trim());
 }
 
+const PUBLIC_READING_ORIGIN = "https://www.uupis.com";
+
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1";
+}
+
+/** Klienta saite ved uz publisko lapu. Lokālais admin priekšskatījums neliek localhost adresi vēstulē. */
+function readingSiteOrigin(origin: string): string {
+  const candidates = [process.env.NEXT_PUBLIC_SITE_URL?.trim() ?? "", origin, PUBLIC_READING_ORIGIN];
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+
+    try {
+      const url = new URL(candidate);
+      if (!isLocalHost(url.hostname)) {
+        return url.origin;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return PUBLIC_READING_ORIGIN;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -196,11 +223,14 @@ function copyScript(replyText: string): string {
       })();`;
 }
 
-function plainText(lines: string[]): string {
+function plainText(lines: string[], readingUrl: string): string {
   return [
     "Labdien!",
     "",
     "Ir laiks nodot skaitītāju rādījumus. Lūdzam atbildēt uz šo e-pastu un nosūtīt atbildi ar Jūsu aizpildītiem datiem. Lielo burtu vietā ierakstiet savu klienta numuru un rādījumus, kas šobrīd redzami uz skaitītājiem.",
+    "",
+    "Rādījumus var nodot arī sistēmas tīmekļa lapā. Nospiediet saiti, lai atvērtu savus skaitītājus un nodotu rādījumus.",
+    ...(readingUrl ? [readingUrl] : []),
     "",
     "Atbildiet ar šo tekstu",
     lines.join("\n"),
@@ -228,9 +258,11 @@ export function applyClientToEmailDesign(
     input.meters,
   );
   const replyText = lines.join("\n");
-  const copyUrl = input.client.publicToken.trim()
-    ? `${buildClientReadingUrl(input.client.publicToken.trim(), input.origin)}#atbilde`
-    : "#atbilde";
+  const siteOrigin = readingSiteOrigin(input.origin);
+  const readingUrl = input.client.publicToken.trim()
+    ? buildClientReadingUrl(input.client.publicToken.trim(), siteOrigin)
+    : "";
+  const copyUrl = readingUrl ? `${readingUrl}#atbilde` : "#atbilde";
 
   const cellPattern = /(<td id="readings-template"[^>]*>)[\s\S]*?(<\/td>)/;
   if (!cellPattern.test(templateHtml)) {
@@ -246,6 +278,13 @@ export function applyClientToEmailDesign(
     /(<p style="margin:0;font-family:Consolas[\s\S]*?>)[\s\S]*?(<\/p>)/,
     `$1\n                  ${exampleCellHtml(lines)}\n                $2`,
   );
+
+  if (readingUrl) {
+    html = html.replace(
+      /(<a id="open-readings"[^>]*href=")[^"]*(")/,
+      `$1${escapeHtml(readingUrl)}$2`,
+    );
+  }
 
   html = html.replace("cursor:pointer;", "cursor:pointer;text-decoration:none;");
   html = html.replace(
@@ -275,7 +314,7 @@ export function applyClientToEmailDesign(
 
   return {
     subject: EMAIL_DESIGN_SUBJECT,
-    text: plainText(lines),
+    text: plainText(lines, readingUrl),
     html,
     replyText,
   };
