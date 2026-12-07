@@ -25,6 +25,9 @@ export const contactSettingsSchema = z
     whatsappTemplateName: z.string().trim().max(120).optional(),
     whatsappTemplateLanguage: z.string().trim().max(10).optional(),
     whatsappAccessToken: z.string().max(500).optional(),
+    readingReminderEnabled: z.boolean().optional(),
+    readingReminderBatchSize: z.number().int().min(1).max(30).optional(),
+    readingReminderIntervalMinutes: z.number().int().min(1).max(1440).optional(),
   })
   .refine((value) => Object.values(value).some((item) => item !== undefined), {
     message: "Nav ko saglabāt.",

@@ -245,6 +245,9 @@ export function AdminDataProvider({
         whatsappTemplateName: settings.whatsappTemplateName,
         whatsappTemplateLanguage: settings.whatsappTemplateLanguage,
         whatsappAccessToken: settings.whatsappAccessToken,
+        readingReminderEnabled: settings.readingReminderEnabled,
+        readingReminderBatchSize: settings.readingReminderBatchSize,
+        readingReminderIntervalMinutes: settings.readingReminderIntervalMinutes,
       }),
     });
 

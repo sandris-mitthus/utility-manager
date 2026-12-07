@@ -24,6 +24,12 @@ function rigaDateParts(now: Date) {
   return { year: read("year"), month: read("month"), day: read("day") };
 }
 
+/** Mēnesis pēc Rīgas laika, formā YYYY-MM. */
+export function getReadingMonthKey(now = new Date()): string {
+  const { year, month } = rigaDateParts(now);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
 export function normalizeReadingWindowDays(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;
@@ -54,6 +60,21 @@ export function getReadingWindowStatus(lastDays: number, now = new Date()): Read
 
 export function readingWindowClosedMessage(status: ReadingWindowStatus): string {
   return `Rādījumus var nodot tikai pēdējās ${status.lastDays} mēneša dienas. Šomēnes tas ir no ${formatDateDisplay(status.startsOn)}.`;
+}
+
+/** Kad sākas atgādinājumu e-pasti, pēc tā paša rādījumu perioda. */
+export function readingReminderScheduleMessage(lastDays: number, now = new Date()): string {
+  const status = getReadingWindowStatus(lastDays, now);
+  if (status.lastDays <= 0) {
+    return "Rādījumus var nodot visu mēnesi, tāpēc e-pasti var iet no mēneša pirmās dienas.";
+  }
+
+  const start = formatDateDisplay(status.startsOn);
+  if (status.open) {
+    return `Rādījumus drīkst nodot pēdējās ${status.lastDays} mēneša dienas. Periods ir atvērts no ${start}, tāpēc e-pasti tiek sūtīti.`;
+  }
+
+  return `Rādījumus drīkst nodot pēdējās ${status.lastDays} mēneša dienas. E-pasti tiks sūtīti no ${start}, tiklīdz šis periods sāksies.`;
 }
 
 export function readingWindowHint(lastDays: number, now = new Date()): string {

@@ -27,6 +27,12 @@ import {
   readingWindowClosedMessage,
 } from "@/app/lib/utility/reading-window";
 import {
+  normalizeReminderBatchSize,
+  normalizeReminderIntervalMinutes,
+  READING_REMINDER_DEFAULT_BATCH_SIZE,
+  READING_REMINDER_DEFAULT_INTERVAL_MINUTES,
+} from "@/app/lib/utility/reading-reminder-settings";
+import {
   isGoogleSheetsSyncConfigured,
   syncSubmissionToGoogleSheet,
   syncSubmissionToGoogleSheetRequired,
@@ -108,6 +114,11 @@ type ContactSettingsRow = {
   whatsapp_template_name?: string;
   whatsapp_template_language?: string;
   whatsapp_access_token?: string;
+  reading_reminder_enabled?: boolean | null;
+  reading_reminder_batch_size?: number | string | null;
+  reading_reminder_interval_minutes?: number | string | null;
+  reading_reminder_last_run_at?: string | null;
+  reading_reminder_last_error?: string | null;
 };
 
 type SubmissionRow = {
@@ -147,13 +158,21 @@ const WHATSAPP_ADMIN_COLUMNS = [
   "whatsapp_template_language",
   "whatsapp_access_token",
 ];
-const CONTACT_SETTINGS_ATTEMPTS = 3;
+const READING_REMINDER_COLUMNS = [
+  "reading_reminder_enabled",
+  "reading_reminder_batch_size",
+  "reading_reminder_interval_minutes",
+  "reading_reminder_last_run_at",
+  "reading_reminder_last_error",
+];
+const CONTACT_SETTINGS_ATTEMPTS = 5;
 const ADMIN_DATA_PAGE_SIZE = 1000;
 
 let meterBaselineColumnAvailable: boolean | null = null;
 let readingSubmissionTemplateColumnAvailable: boolean | null = null;
 let readingWindowDaysColumnAvailable: boolean | null = null;
 let whatsappColumnsAvailable: boolean | null = null;
+let readingReminderColumnsAvailable: boolean | null = null;
 
 function isMissingBaselineColumnError(message: string | undefined): boolean {
   if (!message) {
@@ -178,6 +197,10 @@ function isMissingWhatsappColumnError(message: string | undefined): boolean {
   return [...WHATSAPP_PUBLIC_COLUMNS, ...WHATSAPP_ADMIN_COLUMNS].some((column) =>
     isMissingColumnError(message, column),
   );
+}
+
+function isMissingReadingReminderColumnError(message: string | undefined): boolean {
+  return READING_REMINDER_COLUMNS.some((column) => isMissingColumnError(message, column));
 }
 
 function hasCustomReadingSubmissionTemplate(value: string | undefined): boolean {
@@ -206,6 +229,10 @@ function buildContactSettingsColumns(includeAdminFields: boolean): string {
     }
   }
 
+  if (includeAdminFields && readingReminderColumnsAvailable !== false) {
+    columns.push(...READING_REMINDER_COLUMNS);
+  }
+
   return columns.join(", ");
 }
 
@@ -220,6 +247,10 @@ function markOptionalContactSettingsColumnsAvailable() {
 
   if (whatsappColumnsAvailable === null) {
     whatsappColumnsAvailable = true;
+  }
+
+  if (readingReminderColumnsAvailable === null) {
+    readingReminderColumnsAvailable = true;
   }
 }
 
@@ -243,6 +274,11 @@ function markMissingOptionalContactSettingsColumn(message: string | undefined): 
 
   if (whatsappColumnsAvailable !== false && isMissingWhatsappColumnError(message)) {
     whatsappColumnsAvailable = false;
+    return true;
+  }
+
+  if (readingReminderColumnsAvailable !== false && isMissingReadingReminderColumnError(message)) {
+    readingReminderColumnsAvailable = false;
     return true;
   }
 
@@ -355,6 +391,15 @@ function mapAdminSettings(row: ContactSettingsRow): AdminContactSettings {
       whatsappNotifyNumber,
       row.whatsapp_access_token,
     ),
+    readingReminderEnabled: row.reading_reminder_enabled === true,
+    readingReminderBatchSize: normalizeReminderBatchSize(
+      Number(row.reading_reminder_batch_size ?? READING_REMINDER_DEFAULT_BATCH_SIZE),
+    ),
+    readingReminderIntervalMinutes: normalizeReminderIntervalMinutes(
+      Number(row.reading_reminder_interval_minutes ?? READING_REMINDER_DEFAULT_INTERVAL_MINUTES),
+    ),
+    readingReminderLastRunAt: row.reading_reminder_last_run_at ?? null,
+    readingReminderLastError: row.reading_reminder_last_error?.trim() ?? "",
   };
 }
 
@@ -1116,8 +1161,8 @@ export async function syncGoogleSheetMonthInDb(month: string): Promise<GoogleShe
 
 function buildContactSettingsUpdatePayload(
   settings: ContactSettingsUpdate,
-): Record<string, string | number> {
-  const payload: Record<string, string | number> = {};
+): Record<string, string | number | boolean> {
+  const payload: Record<string, string | number | boolean> = {};
 
   if (settings.email !== undefined) {
     payload.email = settings.email;
@@ -1211,6 +1256,33 @@ function buildContactSettingsUpdatePayload(
       if (settings.whatsappAccessToken?.trim()) {
         payload.whatsapp_access_token = settings.whatsappAccessToken.trim();
       }
+    }
+  }
+
+  const updatesReadingReminder =
+    settings.readingReminderEnabled !== undefined ||
+    settings.readingReminderBatchSize !== undefined ||
+    settings.readingReminderIntervalMinutes !== undefined;
+
+  if (updatesReadingReminder) {
+    if (readingReminderColumnsAvailable === false) {
+      throw new Error(
+        "Rādījumu atgādinājumi vēl nav datubāzē. Palaidiet migrāciju 024_reading_reminder_emails.sql un mēģiniet vēlreiz.",
+      );
+    }
+
+    if (settings.readingReminderEnabled !== undefined) {
+      payload.reading_reminder_enabled = settings.readingReminderEnabled;
+    }
+
+    if (settings.readingReminderBatchSize !== undefined) {
+      payload.reading_reminder_batch_size = normalizeReminderBatchSize(settings.readingReminderBatchSize);
+    }
+
+    if (settings.readingReminderIntervalMinutes !== undefined) {
+      payload.reading_reminder_interval_minutes = normalizeReminderIntervalMinutes(
+        settings.readingReminderIntervalMinutes,
+      );
     }
   }
 

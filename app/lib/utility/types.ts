@@ -68,6 +68,11 @@ export type AdminContactSettings = PublicContactSettings & {
   whatsappTemplateLanguage: string;
   whatsappAccessTokenConfigured: boolean;
   whatsappApiConfigured: boolean;
+  readingReminderEnabled: boolean;
+  readingReminderBatchSize: number;
+  readingReminderIntervalMinutes: number;
+  readingReminderLastRunAt: string | null;
+  readingReminderLastError: string;
 };
 
 export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
@@ -78,6 +83,9 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   whatsappTemplateName?: string;
   whatsappTemplateLanguage?: string;
   whatsappAccessToken?: string;
+  readingReminderEnabled?: boolean;
+  readingReminderBatchSize?: number;
+  readingReminderIntervalMinutes?: number;
 };
 
 export type ParsedEmailReading = {

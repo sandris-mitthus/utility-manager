@@ -26,6 +26,7 @@ import {
   formatMatchedReadingSummary,
 } from "@/app/lib/utility/match-parsed-email-readings";
 import type { EmailFetchState, EmailInboxMessage } from "@/app/lib/utility/types";
+import { AdminReadingReminderCard } from "@/app/components/admin/admin-reading-reminder-card";
 
 type FeedbackState = {
   message: string;
@@ -320,6 +321,7 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
 
   return (
     <>
+      <AdminReadingReminderCard />
       <form onSubmit={(event) => void handleSaveEmail(event)} className={`${cardClassName} space-y-4`}>
         <div>
           <h2 className="text-base font-semibold text-zinc-900">E-pasta iestatījumi</h2>

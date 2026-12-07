@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.37` (see [Changelog](#changelog))
+**Current version:** `1.0.38` (see [Changelog](#changelog))
 
 ---
 
@@ -29,6 +29,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 2. **E-pasts** — admin (vai ārējs scheduler) ievāc nelasītos e-pastus (IMAP), parsē tekstu (Limbažu formāti), piesaista skaitītājiem un **automātiski pievieno** sadaļai „Rādījumi” (`readings_submissions`). Konta adrese, parole un IMAP serveris ir sadaļā `/admin/email`. Abi veidi dalās vienu mēneša ierakstu — pēc importa web forma rāda „jau iesniegti” līdz nākamajam kalendārajam mēnesim.
 3. **Telefona aģents** — AI Receptionist aģents zvanā pajautā klienta numuru, atrod klientu un pa vienam pieņem skaitītāju rādījumus (`GET`/`POST /api/agent`, Bearer atslēga). Rādījumi iziet tās pašas pārbaudes kā web formā, un pēc tiem aiziet tie paši paziņojumi. Adrese, atslēga, ieslēgšana un jaunas atslēgas ģenerēšana ir sadaļā `/admin/api`.
 4. **Google Sheets** — ja serverī ir Google OAuth ENV (ieteicams) vai service account fallback, katram mēnesim automātiski tiek izveidots savs Spreadsheet fails; katram klientam ir viena rinda, un e-pasta apvienošana atjaunina esošo klienta rindu.
+5. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
 
 ### WhatsApp Business (rezerves kanāls)
 
@@ -134,7 +135,7 @@ Copy `.env.example` → `.env.local` and fill in **real** values locally. Never 
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business | Server only; rezerve, ja `contact_settings.whatsapp_phone_number_id` ir tukšs |
 | `WHATSAPP_ACCESS_TOKEN` | WhatsApp Business | Server only; rezerve, ja DB tokens nav saglabāts |
 | `WHATSAPP_API_VERSION` | WhatsApp Business | Graph API versija, noklus. `v21.0` |
-| `CRON_SECRET` | IMAP scheduler (nav obligāts) | Aizsargā `GET /api/cron/fetch-emails` (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) vai izlaid, ja ievāc tikai adminā |
+| `CRON_SECRET` | Cron (nav obligāts) | Aizsargā `GET /api/cron/fetch-emails` un `GET /api/cron/reading-reminders` (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) |
 | `GOOGLE_SHEETS_ENABLED` | Google Sheets | `false` izslēdz sinhronizāciju arī tad, ja credentials ir iestatīti |
 | `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` + `GOOGLE_OAUTH_REFRESH_TOKEN` | Google Sheets | Ieteicamais variants, lai mēneša failus veidotu lietotāja Google Drive kvotā |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_PRIVATE_KEY` | Google Sheets | Service account credentials; privātajā atslēgā `\n` paliek kā escaped rindas |
@@ -199,7 +200,7 @@ npm run dev
 
 Ja Google OAuth app ir **Testing** režīmā, refresh token var beigties pēc aptuveni 7 dienām. Ilgākam production lietojumam publicē OAuth app vai atjauno tokenu, kad Google sāk atgriezt `invalid_grant`.
 
-**Schema:** `supabase/migrations/` — `001`–`016`; `schema_migrations` (auto-managed by migrate script). Pēc jaunas migrācijas obligāti `npm run db:migrate`.
+**Schema:** `supabase/migrations/` — `001`–`024`; `schema_migrations` (auto-managed by migrate script). Pēc jaunas migrācijas obligāti `npm run db:migrate`.
 
 ---
 
@@ -265,6 +266,12 @@ Pēc ENV saglabāšanas palaid Vercel **Redeploy**, lai servera funkcijas ielasa
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/fetch-emails"
 ```
 
+**Rādījumu atgādinājumi:** admin **E-pasts** sadaļā ieslēdz izsūtīšanu un norāda, cik e-pastu iet vienā porcijā un cik minūtes starp porcijām. Katrs līguma numurs saņem savu e-pastu. Ārējais plānotājs var izsaukt adresi katru minūti. Sistēma pati gaida iestatīto intervālu un sūta tikai tad, kad rādījumu periods ir atvērts.
+
+```bash
+curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/reading-reminders"
+```
+
 ---
 
 ## Extending the starter
@@ -296,7 +303,8 @@ app/
 ├── api/
 │   ├── admin/               # settings, clients, meters, email/inbox, integrations, submissions/google-sheet (auth + CSRF)
 │   ├── cron/
-│   │   └── fetch-emails/    # GET — IMAP + imports (CRON_SECRET; ārējs scheduler)
+│   │   ├── fetch-emails/         # GET — IMAP + imports (CRON_SECRET; ārējs scheduler)
+│   │   └── reading-reminders/    # GET — rādījumu atgādinājumi porcijās (CRON_SECRET)
 │   └── public/
 │       ├── lookup/          # GET — klienta meklēšana serverī
 │       ├── submissions/     # POST — rādījumi (signed token, rate limit)
@@ -360,6 +368,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.38
+
+- **Rādījumu atgādinājumi** — e-pasti sākas dienā, kad rādījumus drīkst nodot; katram līguma numuram sava vēstule, porciju un intervālu nosaka adminā
+- cron-job.org adrese ir E-pasta sadaļas apakšā; izsaukums `GET /api/cron/reading-reminders` ar galveni `Authorization: Bearer`
 
 ### v1.0.37
 

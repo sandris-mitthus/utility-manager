@@ -57,6 +57,16 @@ function formatClientFrom(fromEmail: string): string {
   return `Utility Manager <${trimmed}>`;
 }
 
+export class ResendRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ResendRequestError";
+    this.status = status;
+  }
+}
+
 async function postResendEmail(credentials: ResendCredentials, message: ResendMessage): Promise<void> {
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -77,7 +87,7 @@ async function postResendEmail(credentials: ResendCredentials, message: ResendMe
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { message?: string } | null;
     const detail = payload?.message?.trim().slice(0, 300);
-    throw new Error(detail || "Resend neizdevās nosūtīt e-pastu.");
+    throw new ResendRequestError(detail || "Resend neizdevās nosūtīt e-pastu.", response.status);
   }
 }
 
