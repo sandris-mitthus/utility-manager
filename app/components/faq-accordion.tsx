@@ -65,7 +65,7 @@ export const FaqAccordion = memo(function FaqAccordion({
                   aria-labelledby={buttonId}
                   className="border-t border-zinc-200 bg-zinc-50 px-4 py-3 text-sm leading-relaxed text-zinc-600"
                 >
-                  <p>{item.answer}</p>
+                  <p className="whitespace-pre-wrap">{item.answer}</p>
                   {item.copyTemplate ? (
                     <CopyableTextBlock text={item.copyTemplate} label={item.copyLabel} />
                   ) : null}

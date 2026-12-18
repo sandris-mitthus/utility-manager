@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import { getAppSettings } from "@/app/lib/settings/repository";
+import { publicLogoUrl } from "@/app/lib/settings/types";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -9,10 +10,11 @@ const geistSans = Geist({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { appName } = await getAppSettings();
+  const { appName, hasLogo, logoVersion } = await getAppSettings();
   return {
     title: appName,
     description: "Utility management application",
+    icons: hasLogo ? { icon: publicLogoUrl(logoVersion) } : undefined,
   };
 }
 

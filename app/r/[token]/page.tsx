@@ -1,5 +1,4 @@
 import { ClientDirectReadingPanel } from "@/app/components/client-direct-reading-panel";
-import { PublicSiteHeader } from "@/app/components/public-site-header";
 import { PublicDataProvider } from "@/app/components/public-data-provider";
 import { PublicStatusNotice } from "@/app/components/public-status-notice";
 import { lookupPublicClientByTokenInDb } from "@/app/lib/utility/repository";
@@ -16,10 +15,7 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
 
   if (!isSupabaseAdminConfigured()) {
     return (
-      <>
-        <PublicSiteHeader />
-        <PublicStatusNotice message="Sistēma nav konfigurēta. Pievienojiet Supabase vides mainīgos `.env.local` failā." />
-      </>
+      <PublicStatusNotice message="Sistēma nav konfigurēta. Pievienojiet Supabase vides mainīgos `.env.local` failā." />
     );
   }
 
@@ -30,14 +26,11 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
 
   if (settingsResult.status === "rejected") {
     return (
-      <>
-        <PublicSiteHeader />
-        <PublicStatusNotice
-          message={readableSupabaseError(
-            settingsResult.reason instanceof Error ? settingsResult.reason.message : undefined,
-          )}
-        />
-      </>
+      <PublicStatusNotice
+        message={readableSupabaseError(
+          settingsResult.reason instanceof Error ? settingsResult.reason.message : undefined,
+        )}
+      />
     );
   }
 
@@ -53,13 +46,10 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
   const settings = settingsResult.value;
 
   return (
-    <>
-      <PublicSiteHeader />
-      <PublicDataProvider initialSettings={{ settings }}>
-        <main className="page">
-          <ClientDirectReadingPanel initialLookup={lookup} initialError={lookupError} />
-        </main>
-      </PublicDataProvider>
-    </>
+    <PublicDataProvider initialSettings={{ settings }}>
+      <main className="page">
+        <ClientDirectReadingPanel initialLookup={lookup} initialError={lookupError} />
+      </main>
+    </PublicDataProvider>
   );
 }

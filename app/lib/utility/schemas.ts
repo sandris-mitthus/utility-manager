@@ -112,3 +112,22 @@ export const publicSubmissionSchema = z.object({
 export const deleteIdQuerySchema = z.object({
   id: z.string().uuid(),
 });
+
+export const faqItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  question: z.string().trim().min(1).max(300),
+  answer: z.string().trim().min(1).max(4000),
+  hidden: z.boolean().optional(),
+  showCopy: z.boolean().optional(),
+});
+
+export const faqPatchSchema = z.union([
+  z.object({
+    id: z.string().uuid(),
+    hidden: z.boolean(),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    direction: z.enum(["up", "down"]),
+  }),
+]);

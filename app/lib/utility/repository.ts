@@ -1122,6 +1122,8 @@ export async function loadUtilityAdminState(submissionsMonth = getCurrentMonthKe
     submissions: enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters),
     settings: mapAdminSettings(settingsRow),
     appName: appSettings.appName,
+    logoVersion: appSettings.hasLogo ? appSettings.logoVersion : "",
+    logoHeightPx: appSettings.logoHeightPx,
   };
 }
 

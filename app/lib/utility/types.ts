@@ -158,10 +158,22 @@ export type UtilityState = {
   submissions: UtilitySubmission[];
   settings: AdminContactSettings;
   appName: string;
+  logoVersion: string;
+  logoHeightPx: number;
+};
+
+export type FaqRecord = {
+  id: string;
+  question: string;
+  answer: string;
+  sortOrder: number;
+  hidden: boolean;
+  showCopy: boolean;
 };
 
 export type PublicPageSettings = {
   settings: PublicContactSettings;
+  faqs?: FaqRecord[] | null;
 };
 
 export type PublicLookupResult = {

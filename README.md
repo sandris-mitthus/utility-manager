@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.41` (see [Changelog](#changelog))
+**Current version:** `1.0.42` (see [Changelog](#changelog))
 
 ---
 
@@ -18,9 +18,9 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 
 ### Starter UI
 
-- **Sākums** (`/`) — meklēšana pēc klienta koda (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ kontakti un kopējamais rādījumu paraugs tiek ņemti no admin iestatījumiem
-- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html` ar pogu uz klienta rādījumu lapu; `/admin` novirza uz rādījumiem; saraksti ielādē visus ierakstus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
-- **Sistēmas nosaukums** — `app_settings.app_name`, rediģējams sadaļā **Iestatījumi**; rādās pārlūka cilnē, publiskajā galvenē, administrācijas joslā un e-pasta sūtītāja vārdā (noklusējums: “Utility Manager”)
+- **Sākums** (`/`) — meklēšana pēc klienta koda (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ jautājumi, kontakti un kopējamais rādījumu paraugs tiek ņemti no admin
+- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, FAQ, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html` ar pogu uz klienta rādījumu lapu; `/admin` novirza uz rādījumiem; saraksti ielādē visus ierakstus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
+- **Sistēmas nosaukums un logotips** — `app_settings.app_name` un logotips ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”)
 - **SectionPage** layout helper for new screens
 
 ### Rādījumu nodošana
@@ -368,6 +368,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.42
+
+- **FAQ** — jautājumus var labot, slēpt, kārtot un dzēst sadaļā `/admin/faq`; sākumlapa rāda saglabāto sarakstu
+- **Logotips** — iestatījumos var ievilkt attēlu; tas ir pārlūka ikona, sākumlapā virs formas un administrācijas joslā nosaukuma vietā
+- **Sākumlapa** — publiskā augšējā josla ir noņemta, un logotipa augstumu var norādīt pikseļos
 
 ### v1.0.41
 

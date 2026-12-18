@@ -1,7 +1,7 @@
 import { createElement, Fragment, type ReactNode } from "react";
 import type { FaqItem } from "@/app/components/faq-accordion";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
-import type { PublicContactSettings } from "@/app/lib/utility/types";
+import type { FaqRecord, PublicContactSettings } from "@/app/lib/utility/types";
 
 export const READING_SUBMISSION_TEMPLATE = `Klienta kods: KLIENTA KODS
 Aukstais ūdens: AUKSTA ŪDENS RĀDĪJUMI
@@ -106,4 +106,103 @@ export function buildFaqItems(settings: PublicContactSettings): FaqItem[] {
   }
 
   return items;
+}
+
+const FAQ_TOKEN = /\{(phone|sms|whatsapp|email|periods)\}/g;
+
+const MISSING_CONTACT_ANSWER = {
+  phone: "Tālruņa numurs vēl nav norādīts. Sazinieties ar administratoru.",
+  sms: "SMS numurs vēl nav norādīts. Sazinieties ar administratoru.",
+  whatsapp: "WhatsApp numurs vēl nav norādīts. Sazinieties ar administratoru.",
+  email: "E-pasta adrese vēl nav norādīta. Sazinieties ar administratoru.",
+} as const;
+
+function missingContactAnswer(answer: string, settings: PublicContactSettings): string | null {
+  const values = {
+    phone: trimmed(settings.phoneNumber),
+    sms: trimmed(settings.smsNumber),
+    whatsapp: trimmed(settings.whatsappNumber),
+    email: trimmed(settings.email),
+  };
+
+  for (const key of Object.keys(values) as Array<keyof typeof values>) {
+    if (answer.includes(`{${key}}`) && !values[key]) {
+      return MISSING_CONTACT_ANSWER[key];
+    }
+  }
+
+  return null;
+}
+
+function renderFaqAnswer(answer: string, settings: PublicContactSettings): ReactNode {
+  const phone = trimmed(settings.phoneNumber);
+  const sms = trimmed(settings.smsNumber);
+  const whatsapp = trimmed(settings.whatsappNumber);
+  const email = trimmed(settings.email);
+  const values = {
+    phone: phone || "vēl nav norādīts",
+    sms: sms || "vēl nav norādīts",
+    whatsapp: whatsapp || "vēl nav norādīts",
+    email: email || "vēl nav norādīta",
+    periods: readingWindowHint(settings.readingWindowDays),
+  };
+  const filled = {
+    phone: Boolean(phone),
+    sms: Boolean(sms),
+    whatsapp: Boolean(whatsapp),
+    email: Boolean(email),
+    periods: false,
+  };
+
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of answer.matchAll(FAQ_TOKEN)) {
+    const index = match.index ?? 0;
+    if (index > last) {
+      parts.push(answer.slice(last, index));
+    }
+
+    const key = match[1] as keyof typeof values;
+    const text = values[key];
+    parts.push(
+      filled[key]
+        ? createElement(
+            "strong",
+            { key: `${index}-${key}`, className: "font-semibold text-zinc-900" },
+            text,
+          )
+        : text,
+    );
+    last = index + match[0].length;
+  }
+
+  if (last < answer.length) {
+    parts.push(answer.slice(last));
+  }
+
+  return parts.length === 1 && typeof parts[0] === "string"
+    ? parts[0]
+    : createElement(Fragment, null, ...parts);
+}
+
+export function renderStoredFaqItems(
+  items: FaqRecord[],
+  settings: PublicContactSettings,
+): FaqItem[] {
+  const readingSubmissionTemplate =
+    trimmed(settings.readingSubmissionTemplate) || READING_SUBMISSION_TEMPLATE;
+
+  return items
+    .filter((item) => !item.hidden && item.question.trim() && item.answer.trim())
+    .map((item) => {
+      const missingContact = missingContactAnswer(item.answer, settings);
+      const showCopy = item.showCopy && !missingContact;
+      return {
+        id: item.id,
+        question: item.question.trim(),
+        answer: missingContact ?? renderFaqAnswer(item.answer, settings),
+        copyTemplate: showCopy ? readingSubmissionTemplate : undefined,
+        copyLabel: showCopy ? "Ieteicamais teksts" : undefined,
+      };
+    });
 }

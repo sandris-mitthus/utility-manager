@@ -12,17 +12,29 @@ import {
 import { IconInput } from "@/app/components/ui/icon-input";
 import { IconArrowRight, IconHash } from "@/app/components/ui/icons";
 import { runPendingAction } from "@/app/lib/run-pending-action";
-import { buildFaqItems } from "@/app/lib/utility/faq-items";
+import { buildFaqItems, renderStoredFaqItems } from "@/app/lib/utility/faq-items";
+import { DEFAULT_LOGO_HEIGHT_PX } from "@/app/lib/settings/types";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
-import type { PublicLookupResult } from "@/app/lib/utility/types";
+import type { FaqRecord, PublicLookupResult } from "@/app/lib/utility/types";
 
-export function ContractLookupPanel() {
+export function ContractLookupPanel({
+  faqs = null,
+  logoUrl = null,
+  logoHeightPx = DEFAULT_LOGO_HEIGHT_PX,
+}: {
+  faqs?: FaqRecord[] | null;
+  logoUrl?: string | null;
+  logoHeightPx?: number;
+}) {
   const { settings, lookupClient } = usePublicData();
   const [clientLookup, setClientLookup] = useState("");
   const [lookupResult, setLookupResult] = useState<PublicLookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const faqItems = useMemo(() => buildFaqItems(settings), [settings]);
+  const faqItems = useMemo(
+    () => (faqs ? renderStoredFaqItems(faqs, settings) : buildFaqItems(settings)),
+    [faqs, settings],
+  );
 
   const [pendingAction, setPendingAction] = useState<"submit" | null>(null);
 
@@ -75,6 +87,17 @@ export function ContractLookupPanel() {
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+      {logoUrl ? (
+        <div className="flex justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={logoUrl}
+            alt=""
+            className="w-auto max-w-full object-contain"
+            style={{ height: logoHeightPx }}
+          />
+        </div>
+      ) : null}
       <div className={cardClassName}>
         <div className="text-center">
           <h2 className="text-lg font-semibold text-zinc-900">
@@ -133,10 +156,12 @@ export function ContractLookupPanel() {
         </form>
       </div>
 
-      <FaqAccordion
-        items={faqItems}
-        subtitle="Atbildes par klienta kodu un rādījumu iesniegšanu."
-      />
+      {faqItems.length > 0 ? (
+        <FaqAccordion
+          items={faqItems}
+          subtitle="Atbildes par klienta kodu un rādījumu iesniegšanu."
+        />
+      ) : null}
     </div>
   );
 }

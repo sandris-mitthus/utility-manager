@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FittingEmail } from "@/app/components/ui/fitting-email";
 import { tabButtonClassName } from "@/app/components/ui/form-styles";
 import {
@@ -12,6 +12,7 @@ import {
   IconLink,
   IconLogOut,
   IconMail,
+  IconMessage,
   IconPhone,
   IconSettings,
   IconUsers,
@@ -29,6 +30,7 @@ const ADMIN_TABS = [
 
 const SETTINGS_TABS = [
   { href: "/admin/settings", label: "Iestatījumi", icon: <IconSettings /> },
+  { href: "/admin/faq", label: "FAQ", icon: <IconMessage /> },
   { href: "/admin/email", label: "E-pasts", icon: <IconMail /> },
   { href: "/admin/whatsapp", label: "WhatsApp", icon: <IconChat /> },
   { href: "/admin/integrations", label: "Integrācijas", icon: <IconLink /> },
@@ -45,19 +47,50 @@ function measureText(font: string) {
   return (text: string) => context.measureText(text).width;
 }
 
+function BrandMark({
+  appName,
+  logoUrl,
+  brandRef,
+}: {
+  appName: string;
+  logoUrl: string | null;
+  brandRef: RefObject<HTMLSpanElement | null>;
+}) {
+  return (
+    <span ref={brandRef} className="relative shrink-0">
+      <Link
+        href="/"
+        title={appName}
+        aria-label={appName}
+        className="flex h-8 max-w-40 items-center px-2"
+      >
+        {logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logoUrl} alt="" className="h-7 w-auto max-w-full object-contain" />
+        ) : (
+          <span className="truncate text-sm font-semibold text-zinc-900">{appName}</span>
+        )}
+      </Link>
+    </span>
+  );
+}
+
 export function AdminPanel({
   admin,
   appName,
+  logoUrl = null,
   children,
 }: {
   admin: AdminUser;
   appName: string;
+  logoUrl?: string | null;
   children: ReactNode;
 }) {
   const pathname = usePathname();
   const settingsActive = SETTINGS_TABS.some((tab) => pathname === tab.href);
   const [signingOut, setSigningOut] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const brandRef = useRef<HTMLSpanElement>(null);
   const emailRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const logoutRef = useRef<HTMLDivElement>(null);
@@ -70,7 +103,8 @@ export function AdminPanel({
     const account = accountRef.current;
     const logout = logoutRef.current;
     const tabs = tabsRef.current;
-    if (!bar || !email || !account || !logout || !tabs) {
+    const brand = brandRef.current;
+    if (!bar || !email || !account || !logout || !tabs || !brand) {
       return;
     }
 
@@ -88,7 +122,13 @@ export function AdminPanel({
       const fullWidth = measure(admin.email);
       const minimumWidth = measure(minimumEmailLabel(admin.email));
       const available =
-        bar.clientWidth - padding - tabs.scrollWidth - logout.offsetWidth - barGap - accountGap;
+        bar.clientWidth -
+        padding -
+        brand.offsetWidth -
+        tabs.scrollWidth -
+        logout.offsetWidth -
+        barGap * 2 -
+        accountGap;
       const nextWidth = Math.ceil(Math.min(fullWidth, Math.max(minimumWidth, available)));
       setEmailWidth((current) => (current === nextWidth ? current : nextWidth));
     };
@@ -115,13 +155,7 @@ export function AdminPanel({
         ref={barRef}
         className="flex items-center gap-3 p-2"
       >
-        <Link
-          href="/"
-          title={appName}
-          className="max-w-[34%] shrink-0 truncate px-2 text-sm font-semibold text-zinc-900"
-        >
-          {appName}
-        </Link>
+        <BrandMark appName={appName} logoUrl={logoUrl} brandRef={brandRef} />
         <div className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div ref={tabsRef} className="flex w-max items-center gap-2">
           {ADMIN_TABS.map((tab) => (

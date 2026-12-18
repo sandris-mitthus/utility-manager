@@ -15,15 +15,28 @@ import {
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
 import { IconCalendar, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
-import { runPendingAction } from "@/app/lib/run-pending-action";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
 import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
+import { AdminLogoField } from "@/app/components/admin/admin-logo-field";
 
 type FeedbackState = {
   message: string;
   variant: FeedbackToastVariant;
 };
+
+async function runSettingsAction<T extends string>(
+  action: T,
+  setPending: (value: T | null) => void,
+  fn: () => void | Promise<void>,
+): Promise<void> {
+  setPending(action);
+  try {
+    await fn();
+  } finally {
+    setPending(null);
+  }
+}
 
 function toDraft(settings: AdminContactSettings, appName: string) {
   return {
@@ -45,7 +58,7 @@ export function AdminSettingsTab() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await runPendingAction("save", setPendingAction, async () => {
+    await runSettingsAction("save", setPendingAction, async () => {
       const appName = draft.appName.trim();
       if (!appName) {
         setFeedback({ message: "Ievadiet sistēmas nosaukumu.", variant: "error" });
@@ -77,8 +90,8 @@ export function AdminSettingsTab() {
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            Sistēmas nosaukums, rādījumu periods, tālruņi un FAQ kopējamais teksts. E-pasts un
-            WhatsApp ir savās sadaļās.
+            Sistēmas nosaukums, rādījumu periods, tālruņi un kopējamais rādījumu teksts. Jautājumi
+            ir sadaļā FAQ. E-pasts un WhatsApp ir savās sadaļās.
           </p>
         </div>
 
@@ -97,9 +110,11 @@ export function AdminSettingsTab() {
             required
           />
           <p className="mt-1 text-xs text-zinc-500">
-            Rādās pārlūka cilnē, publiskajā lapā, administrācijā un e-pasta sūtītāja vārdā.
+            Rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā.
           </p>
         </div>
+
+        <AdminLogoField />
 
         <div>
           <label htmlFor="settings-reading-window" className={labelClassName}>

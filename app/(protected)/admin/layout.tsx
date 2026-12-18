@@ -4,6 +4,7 @@ import { AdminLoginGate } from "@/app/components/admin/admin-login-gate";
 import { AdminDataProvider } from "@/app/components/admin-data-provider";
 import { getAdminAccess } from "@/app/lib/auth/get-admin-access";
 import { getAppSettings } from "@/app/lib/settings/repository";
+import { publicLogoUrl } from "@/app/lib/settings/types";
 import type { AdminUser } from "@/app/lib/auth/admin-types";
 import { createAdminCsrfToken } from "@/app/lib/security/admin-csrf";
 import { isSupabaseConfigured } from "@/app/lib/supabase/env";
@@ -19,6 +20,7 @@ export default async function AdminLayout({
   }
 
   const [access, appSettings] = await Promise.all([getAdminAccess(), getAppSettings()]);
+  const logoUrl = appSettings.hasLogo ? publicLogoUrl(appSettings.logoVersion) : null;
 
   if (access.status === "unauthenticated") {
     return <AdminLoginGate appName={appSettings.appName} />;
@@ -30,7 +32,7 @@ export default async function AdminLayout({
 
   return (
     <main className="page">
-      <AdminPanel admin={access.admin} appName={appSettings.appName}>
+      <AdminPanel admin={access.admin} appName={appSettings.appName} logoUrl={logoUrl}>
         <Suspense fallback={<AdminDataFallback />}>
           <AdminDataBoundary admin={access.admin}>{children}</AdminDataBoundary>
         </Suspense>
