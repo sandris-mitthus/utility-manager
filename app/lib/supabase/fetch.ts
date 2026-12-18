@@ -24,7 +24,14 @@ export function readableSupabaseError(message: string | undefined): string {
     return "Supabase atbildēja ar kļūdas lapu, nevis ar datiem.";
   }
 
-  if (text.includes("fetch failed") || text.includes("ENOTFOUND")) {
+  if (
+    text === "{}" ||
+    text.includes("fetch failed") ||
+    text.includes("Failed to fetch") ||
+    text.includes("Load failed") ||
+    text.includes("NetworkError") ||
+    text.includes("ENOTFOUND")
+  ) {
     return SUPABASE_UNREACHABLE;
   }
 
@@ -35,11 +42,17 @@ export function readableSupabaseError(message: string | undefined): string {
   return text;
 }
 
+// Auth-js treats these as transport failures and stringifies the Response (`{}`)
+// without reading the body. A 422 keeps the same JSON message visible to login.
+const OPAQUE_TRANSPORT_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+
 function jsonErrorResponse(status: number, message: string): Response {
+  const visibleStatus = OPAQUE_TRANSPORT_STATUSES.has(status) ? 422 : status;
+
   return new Response(
     JSON.stringify({ message, details: "", hint: "", code: String(status) }),
     {
-      status,
+      status: visibleStatus,
       headers: { "content-type": "application/json" },
     },
   );

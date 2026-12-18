@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useCallback, FormEvent, useEffect, useMemo, useState } from "react";
-import { CopyableTextBlock } from "@/app/components/copyable-text-block";
 import { usePublicData } from "@/app/components/public-data-provider";
 import { ActionButton } from "@/app/components/ui/action-button";
 import { FeedbackToast } from "@/app/components/ui/feedback-toast";
@@ -12,7 +11,6 @@ import { IconInput } from "@/app/components/ui/icon-input";
 import { IconArrowLeft, IconChat, IconChevronDown, IconGauge, IconSend } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { runPendingAction } from "@/app/lib/run-pending-action";
-import { buildClientReplyText } from "@/app/lib/utility/client-reading-email";
 import {
   calculateConsumption,
   formatMonthLabel,
@@ -211,35 +209,6 @@ function AddressReadingBlock({
         </div>
       )}
     </section>
-  );
-}
-
-function EmailReplyCopy({
-  clientNumber,
-  meters,
-  template,
-}: {
-  clientNumber: string;
-  meters: UtilityMeter[];
-  template: string;
-}) {
-  const text = useMemo(
-    () => buildClientReplyText(template, clientNumber, meters),
-    [clientNumber, meters, template],
-  );
-
-  useEffect(() => {
-    if (window.location.hash !== "#atbilde") {
-      return;
-    }
-
-    document.getElementById("atbilde")?.scrollIntoView({ block: "start" });
-  }, []);
-
-  return (
-    <div id="atbilde" className="mt-5">
-      <CopyableTextBlock text={text} label="Atbilde e-pastā" actionLabel="Kopēt" />
-    </div>
   );
 }
 
@@ -451,11 +420,6 @@ export function MeterReadingForm({
         <p className="mt-4 text-sm text-zinc-500">
           Pēc {redirectCountdown} sek. atgriezīsim sākuma lapā.
         </p>
-        <EmailReplyCopy
-          clientNumber={client.clientNumber}
-          meters={meters}
-          template={settings.readingSubmissionTemplate}
-        />
         <ActionButton
           type="button"
           variant="primary"
@@ -474,11 +438,6 @@ export function MeterReadingForm({
       <div className={cardClassName}>
         <h2 className="text-lg font-semibold text-zinc-900">Rādījumus vēl nevar nodot</h2>
         <p className="mt-2 text-sm text-zinc-600">{readingWindowClosedMessage(readingWindow)}</p>
-        <EmailReplyCopy
-          clientNumber={client.clientNumber}
-          meters={meters}
-          template={settings.readingSubmissionTemplate}
-        />
         <ActionButton
           type="button"
           variant="secondary"
@@ -541,11 +500,6 @@ export function MeterReadingForm({
     return (
       <div className={cardClassName}>
         <p className="text-sm text-zinc-600">Klientam nav piesaistītu skaitītāju.</p>
-        <EmailReplyCopy
-          clientNumber={client.clientNumber}
-          meters={meters}
-          template={settings.readingSubmissionTemplate}
-        />
         <ActionButton
           type="button"
           variant="secondary"
@@ -588,12 +542,6 @@ export function MeterReadingForm({
           <dd className="font-medium text-zinc-900">{client.name || client.address}</dd>
         </div>
       </dl>
-
-      <EmailReplyCopy
-        clientNumber={client.clientNumber}
-        meters={meters}
-        template={settings.readingSubmissionTemplate}
-      />
 
       <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
         {meterGroups.map((group, index) => {

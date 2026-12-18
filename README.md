@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.38` (see [Changelog](#changelog))
+**Current version:** `1.0.39` (see [Changelog](#changelog))
 
 ---
 
@@ -368,6 +368,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.39
+
+- **Rādījumu forma** — bloks „Atbilde e-pastā” vairs nerādās, kad klients vietnē nodod rādījumus
+- **Admin pieteikšanās** — ja Supabase nav sasniedzams, rāda skaidru paziņojumu, nevis tukšu kļūdu
 
 ### v1.0.38
 

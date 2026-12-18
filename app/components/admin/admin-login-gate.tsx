@@ -162,6 +162,18 @@ export function AdminLoginGate({ forbiddenEmail, supabaseMissing }: AdminLoginGa
 }
 
 function formatAdminAuthError(message: string) {
+  const text = message.trim();
+
+  if (
+    !text ||
+    text === "{}" ||
+    text.includes("Failed to fetch") ||
+    text.includes("Load failed") ||
+    text.includes("Neizdevās sasniegt Supabase")
+  ) {
+    return "Pieteikšanās serveris neatbild. Supabase projekts nav sasniedzams. Atveriet to Supabase panelī un ieslēdziet, ja tas ir apturēts.";
+  }
+
   if (message.includes("Invalid login credentials")) {
     return "Nepareizs e-pasts vai parole.";
   }
