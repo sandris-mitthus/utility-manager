@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
+import { cronJobLink } from "@/app/lib/utility/cron-link";
 import { fetchContactInboxEmails } from "@/app/lib/utility/fetch-contact-inbox";
 import {
   deleteEmailInboxMessage,
@@ -31,12 +32,15 @@ export async function GET(request: NextRequest) {
 
   try {
     const { messages, fetchState } = await loadInboxResponseData();
+    const cron = cronJobLink("/api/cron/fetch-emails");
 
     return Response.json({
       success: true,
       data: {
         messages,
         fetchState,
+        cronUrl: cron.url,
+        cronAuthorization: cron.authorization,
       },
     });
   } catch (error) {

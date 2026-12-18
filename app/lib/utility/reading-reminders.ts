@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/app/lib/supabase/admin";
 import { writeSystemAuditLog } from "@/app/lib/security/audit-log";
 import { applyClientToEmailDesign } from "@/app/lib/utility/client-reading-email";
+import { cronJobLink, publicCronOrigin } from "@/app/lib/utility/cron-link";
 import { ResendRequestError, sendResendEmail } from "@/app/lib/utility/contact-email";
 import { getResendCredentials } from "@/app/lib/utility/integrations";
 import {
@@ -83,38 +84,13 @@ function readableReminderError(message: string): string {
   return message;
 }
 
-const PUBLIC_CRON_ORIGIN = "https://www.uupis.com";
-
-function publicSiteOrigin(): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim() ?? "";
-  if (!configured) {
-    return PUBLIC_CRON_ORIGIN;
-  }
-
-  try {
-    const parsed = new URL(configured);
-    const host = parsed.hostname.toLowerCase();
-    if (host !== "localhost" && host !== "127.0.0.1") {
-      return parsed.origin;
-    }
-  } catch {
-    return PUBLIC_CRON_ORIGIN;
-  }
-
-  return PUBLIC_CRON_ORIGIN;
-}
-
 function reminderOrigin(): string {
-  return publicSiteOrigin();
+  return publicCronOrigin();
 }
 
 /** Adrese, ko cron-job.org izsauc katru minūti. Atslēga paliek galvenē, nevis saitē. */
 export function readingReminderCronLink(): { url: string; authorization: string } {
-  const secret = process.env.CRON_SECRET?.trim() ?? "";
-  return {
-    url: `${publicSiteOrigin()}/api/cron/reading-reminders`,
-    authorization: secret ? `Bearer ${secret}` : "",
-  };
+  return cronJobLink("/api/cron/reading-reminders");
 }
 
 function isDeliverableEmail(value: string): boolean {

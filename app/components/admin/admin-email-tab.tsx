@@ -15,7 +15,7 @@ import {
   tableClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput, PasswordInput } from "@/app/components/ui/icon-input";
-import { IconMail, IconRefresh, IconSave, IconTrash } from "@/app/components/ui/icons";
+import { IconCopy, IconLink, IconMail, IconRefresh, IconSave, IconTrash } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
@@ -43,6 +43,8 @@ type InboxResponse = {
       fetchedCount: number;
       newCount: number;
     };
+    cronUrl?: string;
+    cronAuthorization?: string;
     reparsedCount?: number;
     importSummary?: {
       imported: number;
@@ -51,6 +53,8 @@ type InboxResponse = {
     };
   };
 };
+
+const EMAIL_FETCH_CRON_URL_FALLBACK = "https://www.uupis.com/api/cron/fetch-emails";
 
 const MATCH_METHOD_LABELS = {
   meter_number: "Skaitītāja nr.",
@@ -91,6 +95,8 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<EmailInboxMessage | null>(null);
+  const [cronUrl, setCronUrl] = useState(EMAIL_FETCH_CRON_URL_FALLBACK);
+  const [cronAuthorization, setCronAuthorization] = useState("");
   const requestedInitialLoadRef = useRef(Boolean(initialInbox));
 
   const inboxConfigured = state.settings.emailInboxConfigured;
@@ -120,6 +126,12 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
 
     setMessages(json.data.messages);
     setFetchState(json.data.fetchState);
+    if (json.data.cronUrl) {
+      setCronUrl(json.data.cronUrl);
+    }
+    if (json.data.cronAuthorization) {
+      setCronAuthorization(json.data.cronAuthorization);
+    }
 
     if ((json.data.importSummary?.imported ?? 0) > 0) {
       await reloadState();
@@ -158,6 +170,15 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
       ignore = true;
     };
   }, [applyInboxResponse, csrfToken, fetchState]);
+
+  async function copyText(value: string, message: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback({ message, variant: "success" });
+    } catch {
+      setFeedback({ message: "Neizdevās nokopēt.", variant: "error" });
+    }
+  }
 
   async function runImportBatch(successPrefix = "Importa batch pabeigts") {
     let importedCount = 0;
@@ -410,8 +431,8 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
           <div>
             <h2 className="text-base font-semibold text-zinc-900">E-pasta rādījumi</h2>
             <p className="mt-1 text-sm text-zinc-500">
-              Sistēma pārbauda iesūtni reizi stundā un ievāk tikai nelasītos e-pastus. Pēc
-              veiksmīgas parsēšanas rādījumi automātiski nonāk sadaļā „Rādījumi”.
+              cron-job.org ik pēc 15 minūtēm ievāc nelasītos e-pastus. Pēc veiksmīgas parsēšanas
+              rādījumi automātiski nonāk sadaļā „Rādījumi”.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -468,6 +489,63 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
               <p className="mt-1 text-red-600">{fetchState.lastError}</p>
             ) : null}
           </div>
+        </div>
+
+        <div className="space-y-3 border-t border-zinc-100 pt-4">
+          <div>
+            <label htmlFor="email-fetch-cron-url" className={labelClassName}>
+              cron-job.org adrese
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <IconInput
+                id="email-fetch-cron-url"
+                readOnly
+                value={cronUrl}
+                icon={<IconLink className="size-4" />}
+                wrapperClassName="min-w-0 flex-1"
+              />
+              <TooltipIconButton
+                tooltip="Kopēt adresi"
+                icon={<IconCopy />}
+                onClick={() => void copyText(cronUrl, "Adrese nokopēta.")}
+              />
+            </div>
+          </div>
+          {cronAuthorization ? (
+            <div>
+              <label htmlFor="email-fetch-cron-auth" className={labelClassName}>
+                Kopēt uz cron-job.org galveni Authorization
+              </label>
+              <div className="mt-1 flex items-center gap-2">
+                <PasswordInput
+                  id="email-fetch-cron-auth"
+                  readOnly
+                  autoComplete="off"
+                  value={cronAuthorization}
+                  wrapperClassName="min-w-0 flex-1"
+                />
+                <TooltipIconButton
+                  tooltip="Kopēt galveni"
+                  icon={<IconCopy />}
+                  onClick={() => void copyText(cronAuthorization, "Galvene nokopēta.")}
+                />
+              </div>
+              <p className="mt-1 text-xs text-zinc-500">
+                Šeit neko neraksti. Nokopē vērtību un ielīmē cron-job.org. Tā pati galvene ir arī
+                rādījumu atgādinājumu uzdevumam.
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-zinc-600">
+              Šeit nekas nav jāievada. cron-job.org papildu iestatījumos pievieno galveni ar
+              nosaukumu Authorization. Vērtība ir Bearer un servera CRON_SECRET, tā pati, kas
+              rādījumu atgādinājumu uzdevumam.
+            </p>
+          )}
+          <p className="text-xs text-zinc-500">
+            Šis ir otrais cron-job.org uzdevums. Grafiks: ik pēc 15 minūtēm. Metode: GET. Pirmais
+            uzdevums sūta rādījumu atgādinājumus.
+          </p>
         </div>
       </div>
 
