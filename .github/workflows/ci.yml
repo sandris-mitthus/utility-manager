@@ -220,7 +220,7 @@ jobs:
             echo "FAIL: Public page still loads full utility state"
             exit 1
           fi
-          if ! grep -q "loadPublicContactSettings" app/\(protected\)/page.tsx; then
+          if ! grep -q "loadCachedPublicContactSettings" app/\(protected\)/page.tsx; then
             echo "FAIL: Public page must load contact settings only"
             exit 1
           fi
