@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.40` (see [Changelog](#changelog))
+**Current version:** `1.0.41` (see [Changelog](#changelog))
 
 ---
 
@@ -20,7 +20,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 
 - **Sākums** (`/`) — meklēšana pēc klienta koda (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ kontakti un kopējamais rādījumu paraugs tiek ņemti no admin iestatījumiem
 - **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html` ar pogu uz klienta rādījumu lapu; `/admin` novirza uz rādījumiem; saraksti ielādē visus ierakstus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
-- **App nav** — app name from `app_settings.app_name` (fallback: “Utility Manager”)
+- **Sistēmas nosaukums** — `app_settings.app_name`, rediģējams sadaļā **Iestatījumi**; rādās pārlūka cilnē, publiskajā galvenē, administrācijas joslā un e-pasta sūtītāja vārdā (noklusējums: “Utility Manager”)
 - **SectionPage** layout helper for new screens
 
 ### Rādījumu nodošana
@@ -46,7 +46,7 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 ### Data
 
 - **Supabase** (Postgres) when env is configured
-- **`app_settings`** singleton (`id = 1`) — `app_name` for branding in nav and home subtitle
+- **`app_settings`** singleton (`id = 1`) — `app_name`, rediģējams iestatījumos un izmantots zīmolam visā saskarnē
 - **`google_sheet_months`** — mēneša `YYYY-MM` kartējums uz automātiski izveidoto Google Spreadsheet (`013`)
 - **`email_inbox_messages`**, **`email_fetch_state`** — IMAP ievākšana, parsēšana, importa statuss (`010`, `012`)
 - **`contact_settings.email_password`**, **`imap_host`**, **`reading_submission_template`** — admin IMAP/SMTP un FAQ kopējamais rādījumu teksts (`011`, `015`); ENV rezerves variants
@@ -368,6 +368,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.41
+
+- **Sistēmas nosaukums** — Iestatījumos var nomainīt “Utility Manager”; nosaukums rādās cilnē, publiskajā lapā, administrācijā un e-pasta sūtītāja vārdā
+- **Ielāde** — administrācijas josla parādās pirms pilnā datu saraksta, un klienta saite `/r/{token}` atver formu bez otrā pieprasījuma
 
 ### v1.0.40
 

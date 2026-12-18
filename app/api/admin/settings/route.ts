@@ -1,9 +1,11 @@
 import { NextRequest } from "next/server";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
+import { APP_SETTINGS_CACHE_TAG, getAppSettings, updateAppName } from "@/app/lib/settings/repository";
 import { contactSettingsSchema } from "@/app/lib/utility/schemas";
 import { loadAdminSettings, updateContactSettings } from "@/app/lib/utility/repository";
+import { PUBLIC_CONTACT_SETTINGS_CACHE_TAG } from "@/app/lib/utility/public-settings-cache";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminRead(request);
@@ -33,15 +35,20 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = contactSettingsSchema.parse(await request.json());
-    const settings = await updateContactSettings(body);
+    const { appName, ...contact } = body;
+    const hasContactUpdate = Object.values(contact).some((item) => item !== undefined);
+    const settings = hasContactUpdate ? await updateContactSettings(contact) : await loadAdminSettings();
+    const savedName = appName !== undefined ? await updateAppName(appName) : (await getAppSettings()).appName;
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
       action: "update",
       entityType: "contact_settings",
       entityId: "1",
     });
-    revalidatePath("/");
-    return Response.json({ success: true, data: settings });
+    revalidateTag(PUBLIC_CONTACT_SETTINGS_CACHE_TAG, { expire: 0 });
+    revalidateTag(APP_SETTINGS_CACHE_TAG, { expire: 0 });
+    revalidatePath("/", "layout");
+    return Response.json({ success: true, data: settings, appName: savedName });
   } catch (error) {
     return Response.json(
       {

@@ -1,7 +1,10 @@
+import { Suspense } from "react";
 import { AdminPanel } from "@/app/components/admin/admin-panel";
 import { AdminLoginGate } from "@/app/components/admin/admin-login-gate";
 import { AdminDataProvider } from "@/app/components/admin-data-provider";
 import { getAdminAccess } from "@/app/lib/auth/get-admin-access";
+import { getAppSettings } from "@/app/lib/settings/repository";
+import type { AdminUser } from "@/app/lib/auth/admin-types";
 import { createAdminCsrfToken } from "@/app/lib/security/admin-csrf";
 import { isSupabaseConfigured } from "@/app/lib/supabase/env";
 import { loadUtilityAdminState } from "@/app/lib/utility/repository";
@@ -15,24 +18,48 @@ export default async function AdminLayout({
     return <AdminLoginGate supabaseMissing />;
   }
 
-  const access = await getAdminAccess();
+  const [access, appSettings] = await Promise.all([getAdminAccess(), getAppSettings()]);
 
   if (access.status === "unauthenticated") {
-    return <AdminLoginGate />;
+    return <AdminLoginGate appName={appSettings.appName} />;
   }
 
   if (access.status === "forbidden") {
-    return <AdminLoginGate forbiddenEmail={access.email} />;
+    return <AdminLoginGate appName={appSettings.appName} forbiddenEmail={access.email} />;
   }
 
+  return (
+    <main className="page">
+      <AdminPanel admin={access.admin} appName={appSettings.appName}>
+        <Suspense fallback={<AdminDataFallback />}>
+          <AdminDataBoundary admin={access.admin}>{children}</AdminDataBoundary>
+        </Suspense>
+      </AdminPanel>
+    </main>
+  );
+}
+
+async function AdminDataBoundary({
+  admin,
+  children,
+}: {
+  admin: AdminUser;
+  children: React.ReactNode;
+}) {
   const initialState = await loadUtilityAdminState();
-  const csrfToken = createAdminCsrfToken(access.admin);
+  const csrfToken = createAdminCsrfToken(admin);
 
   return (
-    <AdminDataProvider admin={access.admin} initialState={initialState} csrfToken={csrfToken}>
-      <main className="page">
-        <AdminPanel>{children}</AdminPanel>
-      </main>
+    <AdminDataProvider admin={admin} initialState={initialState} csrfToken={csrfToken}>
+      {children}
     </AdminDataProvider>
+  );
+}
+
+function AdminDataFallback() {
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600 shadow-sm">
+      Ielādējam datus…
+    </div>
   );
 }

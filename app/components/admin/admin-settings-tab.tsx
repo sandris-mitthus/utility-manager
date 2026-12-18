@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import {
   FeedbackToast,
@@ -13,7 +14,7 @@ import {
   labelClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
-import { IconCalendar, IconMessage, IconPhone, IconSave } from "@/app/components/ui/icons";
+import { IconCalendar, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
@@ -24,8 +25,9 @@ type FeedbackState = {
   variant: FeedbackToastVariant;
 };
 
-function toDraft(settings: AdminContactSettings) {
+function toDraft(settings: AdminContactSettings, appName: string) {
   return {
+    appName,
     smsNumber: settings.smsNumber,
     phoneNumber: settings.phoneNumber,
     readingSubmissionTemplate: settings.readingSubmissionTemplate,
@@ -34,8 +36,9 @@ function toDraft(settings: AdminContactSettings) {
 }
 
 export function AdminSettingsTab() {
+  const router = useRouter();
   const { state, updateSettings } = useAdminData();
-  const [draft, setDraft] = useState(() => toDraft(state.settings));
+  const [draft, setDraft] = useState(() => toDraft(state.settings, state.appName));
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [pendingAction, setPendingAction] = useState<"save" | null>(null);
   const isBusy = pendingAction !== null;
@@ -43,7 +46,14 @@ export function AdminSettingsTab() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await runPendingAction("save", setPendingAction, async () => {
+      const appName = draft.appName.trim();
+      if (!appName) {
+        setFeedback({ message: "Ievadiet sistēmas nosaukumu.", variant: "error" });
+        return;
+      }
+
       const result = await updateSettings({
+        appName,
         smsNumber: draft.smsNumber.trim(),
         phoneNumber: draft.phoneNumber.trim(),
         readingSubmissionTemplate: draft.readingSubmissionTemplate.trim(),
@@ -55,7 +65,8 @@ export function AdminSettingsTab() {
         return;
       }
 
-      setDraft(toDraft(result.data));
+      setDraft(toDraft(result.data, result.appName || appName));
+      router.refresh();
       setFeedback({ message: "Iestatījumi saglabāti.", variant: "success" });
     });
   }
@@ -66,8 +77,27 @@ export function AdminSettingsTab() {
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            Rādījumu periods, tālruņi un FAQ kopējamais teksts. E-pasts un WhatsApp ir savās
-            sadaļās.
+            Sistēmas nosaukums, rādījumu periods, tālruņi un FAQ kopējamais teksts. E-pasts un
+            WhatsApp ir savās sadaļās.
+          </p>
+        </div>
+
+        <div>
+          <label htmlFor="settings-app-name" className={labelClassName}>
+            Sistēmas nosaukums
+          </label>
+          <IconInput
+            id="settings-app-name"
+            value={draft.appName}
+            onChange={(event) => setDraft({ ...draft, appName: event.target.value })}
+            placeholder="Utility Manager"
+            maxLength={80}
+            icon={<IconSettings className="size-4" />}
+            wrapperClassName="mt-1"
+            required
+          />
+          <p className="mt-1 text-xs text-zinc-500">
+            Rādās pārlūka cilnē, publiskajā lapā, administrācijā un e-pasta sūtītāja vārdā.
           </p>
         </div>
 

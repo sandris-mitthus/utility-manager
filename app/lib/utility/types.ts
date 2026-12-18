@@ -86,6 +86,7 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   readingReminderEnabled?: boolean;
   readingReminderBatchSize?: number;
   readingReminderIntervalMinutes?: number;
+  appName?: string;
 };
 
 export type ParsedEmailReading = {
@@ -156,6 +157,7 @@ export type UtilityState = {
   meters: UtilityMeter[];
   submissions: UtilitySubmission[];
   settings: AdminContactSettings;
+  appName: string;
 };
 
 export type PublicPageSettings = {

@@ -1,3 +1,4 @@
+import { getAppSettings } from "@/app/lib/settings/repository";
 import { isContactEmailTransportConfigured } from "@/app/lib/utility/email-password";
 import { formatReading } from "@/app/lib/utility/helpers";
 import { getResendCredentials } from "@/app/lib/utility/integrations";
@@ -48,13 +49,29 @@ type ResendMessage = {
   html?: string;
 };
 
-function formatClientFrom(fromEmail: string): string {
+function formatClientFrom(fromEmail: string, appName: string): string {
   const trimmed = fromEmail.trim();
-  if (trimmed.includes("<") || trimmed.includes(" ")) {
+  const name = appName.trim() || "Utility Manager";
+  const named = trimmed.match(/^(.*)<([^>]+)>$/);
+  if (named) {
+    const display = named[1].trim();
+    const email = named[2].trim();
+    if (!display || display === "Utility Manager") {
+      return `${name} <${email}>`;
+    }
     return trimmed;
   }
 
-  return `Utility Manager <${trimmed}>`;
+  if (!trimmed || trimmed.includes(" ")) {
+    return trimmed;
+  }
+
+  return `${name} <${trimmed}>`;
+}
+
+async function resolveFromAddress(fromEmail: string): Promise<string> {
+  const { appName } = await getAppSettings();
+  return formatClientFrom(fromEmail, appName);
 }
 
 export class ResendRequestError extends Error {
@@ -96,11 +113,14 @@ async function sendWithResend(
   credentials: ResendCredentials,
 ): Promise<void> {
   const message = notificationText(input);
-  await postResendEmail(credentials, {
-    to: input.to,
-    subject: message.subject,
-    text: message.text,
-  });
+  await postResendEmail(
+    { ...credentials, fromEmail: await resolveFromAddress(credentials.fromEmail) },
+    {
+      to: input.to,
+      subject: message.subject,
+      text: message.text,
+    },
+  );
 }
 
 export async function sendResendEmail(message: ResendMessage): Promise<void> {
@@ -110,7 +130,7 @@ export async function sendResendEmail(message: ResendMessage): Promise<void> {
   }
 
   await postResendEmail(
-    { ...credentials, fromEmail: formatClientFrom(credentials.fromEmail) },
+    { ...credentials, fromEmail: await resolveFromAddress(credentials.fromEmail) },
     message,
   );
 }

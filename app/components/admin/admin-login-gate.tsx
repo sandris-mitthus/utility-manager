@@ -13,6 +13,7 @@ import { IconInput, PasswordInput } from "@/app/components/ui/icon-input";
 import { IconLock, IconMail } from "@/app/components/ui/icons";
 
 type AdminLoginGateProps = {
+  appName?: string;
   forbiddenEmail?: string | null;
   supabaseMissing?: boolean;
 };
@@ -22,7 +23,11 @@ type FeedbackState = {
   variant: FeedbackToastVariant;
 };
 
-export function AdminLoginGate({ forbiddenEmail, supabaseMissing }: AdminLoginGateProps) {
+export function AdminLoginGate({
+  appName = "Utility Manager",
+  forbiddenEmail,
+  supabaseMissing,
+}: AdminLoginGateProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -83,9 +88,12 @@ export function AdminLoginGate({ forbiddenEmail, supabaseMissing }: AdminLoginGa
             <span className="flex size-11 items-center justify-center rounded-xl bg-zinc-900 text-white">
               <IconLock className="size-5" />
             </span>
-            <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
-              Administratora pieslēgšanās
-            </h1>
+            <div>
+              <p className="text-sm font-semibold text-zinc-900">{appName}</p>
+              <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
+                Administratora pieslēgšanās
+              </h1>
+            </div>
           </div>
 
           {forbiddenEmail ? (

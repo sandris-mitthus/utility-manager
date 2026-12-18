@@ -28,6 +28,7 @@ export const contactSettingsSchema = z
     readingReminderEnabled: z.boolean().optional(),
     readingReminderBatchSize: z.number().int().min(1).max(30).optional(),
     readingReminderIntervalMinutes: z.number().int().min(1).max(1440).optional(),
+    appName: z.string().trim().min(1).max(80).optional(),
   })
   .refine((value) => Object.values(value).some((item) => item !== undefined), {
     message: "Nav ko saglabāt.",

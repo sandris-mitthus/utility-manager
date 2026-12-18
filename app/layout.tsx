@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
+import { getAppSettings } from "@/app/lib/settings/repository";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -7,10 +8,13 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "Utility Manager",
-  description: "Utility management application",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { appName } = await getAppSettings();
+  return {
+    title: appName,
+    description: "Utility management application",
+  };
+}
 
 export default function RootLayout({
   children,

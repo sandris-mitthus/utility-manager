@@ -1,3 +1,4 @@
+import { getAppSettings } from "@/app/lib/settings/repository";
 import { createAdminClient } from "@/app/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/app/lib/supabase/env";
 import { readableSupabaseError } from "@/app/lib/supabase/fetch";
@@ -747,11 +748,10 @@ async function loadClientsAndMeters(
   return { clients: attachMeterIds(clientRows, meters), meters };
 }
 
-async function loadSubmissionsForMonth(
+async function loadSubmissionRows(
   supabase: ReturnType<typeof createAdminClient>,
   submissionsMonth: string,
-  meters: UtilityMeter[],
-): Promise<UtilitySubmission[]> {
+): Promise<SubmissionRow[]> {
   const submissionRows: SubmissionRow[] = [];
 
   for (let from = 0; ; from += ADMIN_DATA_PAGE_SIZE) {
@@ -770,14 +770,18 @@ async function loadSubmissionsForMonth(
     const page = (submissionsResult.data ?? []) as SubmissionRow[];
     submissionRows.push(...page);
     if (page.length < ADMIN_DATA_PAGE_SIZE) {
-      break;
+      return submissionRows;
     }
   }
+}
 
-  return enrichSubmissionsWithBaselines(
-    submissionRows.map(mapSubmission),
-    meters,
-  );
+async function loadSubmissionsForMonth(
+  supabase: ReturnType<typeof createAdminClient>,
+  submissionsMonth: string,
+  meters: UtilityMeter[],
+): Promise<UtilitySubmission[]> {
+  const submissionRows = await loadSubmissionRows(supabase, submissionsMonth);
+  return enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters);
 }
 
 export async function loadPublicContactSettings(): Promise<PublicContactSettings> {
@@ -840,8 +844,11 @@ export async function loadAdminSettings(): Promise<AdminContactSettings> {
 export async function loadAdminSubmissions(submissionsMonth = getCurrentMonthKey()): Promise<UtilitySubmission[]> {
   requireDb();
   const supabase = createAdminClient();
-  const meters = await loadMappedMeters(supabase);
-  return loadSubmissionsForMonth(supabase, submissionsMonth, meters);
+  const [meters, submissionRows] = await Promise.all([
+    loadMappedMeters(supabase),
+    loadSubmissionRows(supabase, submissionsMonth),
+  ]);
+  return enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters);
 }
 
 function escapeIlike(value: string): string {
@@ -997,7 +1004,7 @@ export async function validatePublicSubmissionInDb(
   const supabase = createAdminClient();
   const month = getCurrentMonthKey();
 
-  const [clientResult, meterRows, submissionResult] = await Promise.all([
+  const [clientResult, meterRows, submissionResult, publicSettings] = await Promise.all([
     supabase
       .from("clients")
       .select(CLIENT_SELECT_COLUMNS)
@@ -1012,6 +1019,7 @@ export async function validatePublicSubmissionInDb(
       .eq("client_id", clientId)
       .eq("month", month)
       .maybeSingle(),
+    loadPublicContactSettings(),
   ]);
 
   if (clientResult.error) {
@@ -1022,7 +1030,6 @@ export async function validatePublicSubmissionInDb(
     return { ok: false, status: 404, message: "Klients nav atrasts." };
   }
 
-  const publicSettings = await loadPublicContactSettings();
   const readingWindow = getReadingWindowStatus(publicSettings.readingWindowDays);
   if (!readingWindow.open) {
     return { ok: false, status: 403, message: readingWindowClosedMessage(readingWindow) };
@@ -1101,17 +1108,20 @@ export async function validatePublicSubmissionInDb(
 export async function loadUtilityAdminState(submissionsMonth = getCurrentMonthKey()): Promise<UtilityState> {
   requireDb();
   const supabase = createAdminClient();
-  const [settingsRow, referenceData] = await Promise.all([
+  const [settingsRow, clientRows, meters, submissionRows, appSettings] = await Promise.all([
     queryContactSettingsRow(supabase, { includeAdminFields: true }),
-    loadClientsAndMeters(supabase),
+    loadClientRows(supabase),
+    loadMappedMeters(supabase),
+    loadSubmissionRows(supabase, submissionsMonth),
+    getAppSettings(),
   ]);
-  const submissions = await loadSubmissionsForMonth(supabase, submissionsMonth, referenceData.meters);
 
   return {
-    clients: referenceData.clients,
-    meters: referenceData.meters,
-    submissions,
+    clients: attachMeterIds(clientRows, meters),
+    meters,
+    submissions: enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters),
     settings: mapAdminSettings(settingsRow),
+    appName: appSettings.appName,
   };
 }
 

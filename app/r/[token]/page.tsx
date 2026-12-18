@@ -1,7 +1,9 @@
 import { ClientDirectReadingPanel } from "@/app/components/client-direct-reading-panel";
+import { PublicSiteHeader } from "@/app/components/public-site-header";
 import { PublicDataProvider } from "@/app/components/public-data-provider";
 import { PublicStatusNotice } from "@/app/components/public-status-notice";
-import { loadPublicContactSettings } from "@/app/lib/utility/repository";
+import { lookupPublicClientByTokenInDb } from "@/app/lib/utility/repository";
+import { loadCachedPublicContactSettings } from "@/app/lib/utility/public-settings-cache";
 import { readableSupabaseError } from "@/app/lib/supabase/fetch";
 import { isSupabaseAdminConfigured } from "@/app/lib/supabase/env";
 
@@ -14,27 +16,50 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
 
   if (!isSupabaseAdminConfigured()) {
     return (
-      <PublicStatusNotice message="Sistēma nav konfigurēta. Pievienojiet Supabase vides mainīgos `.env.local` failā." />
+      <>
+        <PublicSiteHeader />
+        <PublicStatusNotice message="Sistēma nav konfigurēta. Pievienojiet Supabase vides mainīgos `.env.local` failā." />
+      </>
     );
   }
 
-  let settings: Awaited<ReturnType<typeof loadPublicContactSettings>>;
+  const [settingsResult, lookupResult] = await Promise.allSettled([
+    loadCachedPublicContactSettings(),
+    lookupPublicClientByTokenInDb(token),
+  ]);
 
-  try {
-    settings = await loadPublicContactSettings();
-  } catch (error) {
+  if (settingsResult.status === "rejected") {
     return (
-      <PublicStatusNotice
-        message={readableSupabaseError(error instanceof Error ? error.message : undefined)}
-      />
+      <>
+        <PublicSiteHeader />
+        <PublicStatusNotice
+          message={readableSupabaseError(
+            settingsResult.reason instanceof Error ? settingsResult.reason.message : undefined,
+          )}
+        />
+      </>
     );
   }
+
+  const lookup = lookupResult.status === "fulfilled" ? lookupResult.value : null;
+  const lookupError =
+    lookupResult.status === "rejected"
+      ? readableSupabaseError(
+          lookupResult.reason instanceof Error ? lookupResult.reason.message : undefined,
+        )
+      : lookup
+        ? null
+        : "Saite nav derīga vai klients nav atrasts.";
+  const settings = settingsResult.value;
 
   return (
-    <PublicDataProvider initialSettings={{ settings }}>
-      <main className="page">
-        <ClientDirectReadingPanel token={token} />
-      </main>
-    </PublicDataProvider>
+    <>
+      <PublicSiteHeader />
+      <PublicDataProvider initialSettings={{ settings }}>
+        <main className="page">
+          <ClientDirectReadingPanel initialLookup={lookup} initialError={lookupError} />
+        </main>
+      </PublicDataProvider>
+    </>
   );
 }

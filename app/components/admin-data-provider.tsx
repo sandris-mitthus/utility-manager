@@ -32,7 +32,9 @@ type AdminDataContextValue = {
   reloadState: (month?: string) => Promise<void>;
   updateSettings: (
     settings: ContactSettingsUpdate,
-  ) => Promise<{ ok: true; data: AdminContactSettings } | { ok: false; message: string }>;
+  ) => Promise<
+    { ok: true; data: AdminContactSettings; appName: string } | { ok: false; message: string }
+  >;
   sendWhatsappTestMessage: () => Promise<
     { ok: true; message: string } | { ok: false; message: string }
   >;
@@ -248,6 +250,7 @@ export function AdminDataProvider({
         readingReminderEnabled: settings.readingReminderEnabled,
         readingReminderBatchSize: settings.readingReminderBatchSize,
         readingReminderIntervalMinutes: settings.readingReminderIntervalMinutes,
+        appName: settings.appName,
       }),
     });
 
@@ -256,9 +259,18 @@ export function AdminDataProvider({
       return { ok: false as const, message: json.message || "Neizdevās saglabāt iestatījumus." };
     }
 
-    const json = (await response.json()) as { success: boolean; data: AdminContactSettings };
-    setState((current) => ({ ...current, settings: json.data }));
-    return { ok: true as const, data: json.data };
+    const json = (await response.json()) as {
+      success: boolean;
+      data: AdminContactSettings;
+      appName?: string;
+    };
+    const appName = json.appName?.trim() || "";
+    setState((current) => ({
+      ...current,
+      settings: json.data,
+      appName: appName || current.appName,
+    }));
+    return { ok: true as const, data: json.data, appName: appName || "" };
   }, [mutationHeaders]);
 
   const sendWhatsappTestMessage = useCallback(async () => {

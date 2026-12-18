@@ -1,13 +1,11 @@
 import { NextRequest } from "next/server";
 import { requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
+import { getAppSettings } from "@/app/lib/settings/repository";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
 import { whatsappTestMessageSchema } from "@/app/lib/utility/schemas";
 import { loadWhatsappApiSettings, sendWhatsappMessage } from "@/app/lib/utility/whatsapp-notify";
 
 export const runtime = "nodejs";
-
-const TEST_MESSAGE_BODY =
-  "Utility Manager: WhatsApp Business savienojuma tests. Ja saņēmāt šo ziņu, konfigurācija darbojas.";
 
 export async function POST(request: NextRequest) {
   const auth = await requireAdminWrite(request);
@@ -30,7 +28,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await sendWhatsappMessage(settings, { to, body: TEST_MESSAGE_BODY });
+    const { appName } = await getAppSettings();
+    const result = await sendWhatsappMessage(settings, {
+      to,
+      body: `${appName}: WhatsApp Business savienojuma tests. Ja saņēmāt šo ziņu, konfigurācija darbojas.`,
+    });
 
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,

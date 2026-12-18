@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useAdminData } from "@/app/components/admin-data-provider";
 import { FittingEmail } from "@/app/components/ui/fitting-email";
 import { tabButtonClassName } from "@/app/components/ui/form-styles";
 import {
@@ -18,6 +17,7 @@ import {
   IconUsers,
 } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
+import type { AdminUser } from "@/app/lib/auth/admin-types";
 import { signOutAdmin } from "@/app/lib/auth/sign-out-admin";
 import { minimumEmailLabel } from "@/app/lib/fit-email";
 
@@ -45,10 +45,17 @@ function measureText(font: string) {
   return (text: string) => context.measureText(text).width;
 }
 
-export function AdminPanel({ children }: { children: ReactNode }) {
+export function AdminPanel({
+  admin,
+  appName,
+  children,
+}: {
+  admin: AdminUser;
+  appName: string;
+  children: ReactNode;
+}) {
   const pathname = usePathname();
   const settingsActive = SETTINGS_TABS.some((tab) => pathname === tab.href);
-  const { admin } = useAdminData();
   const [signingOut, setSigningOut] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLDivElement>(null);
@@ -108,6 +115,13 @@ export function AdminPanel({ children }: { children: ReactNode }) {
         ref={barRef}
         className="flex items-center gap-3 p-2"
       >
+        <Link
+          href="/"
+          title={appName}
+          className="max-w-[34%] shrink-0 truncate px-2 text-sm font-semibold text-zinc-900"
+        >
+          {appName}
+        </Link>
         <div className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div ref={tabsRef} className="flex w-max items-center gap-2">
           {ADMIN_TABS.map((tab) => (

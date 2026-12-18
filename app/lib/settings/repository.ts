@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/app/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/app/lib/supabase/env";
 import {
@@ -5,7 +6,9 @@ import {
   type AppSettings,
 } from "@/app/lib/settings/types";
 
-export async function getAppSettings(): Promise<AppSettings> {
+export const APP_SETTINGS_CACHE_TAG = "app-settings";
+
+async function readAppSettings(): Promise<AppSettings> {
   if (!isSupabaseAdminConfigured()) {
     return DEFAULT_APP_SETTINGS;
   }
@@ -25,4 +28,27 @@ export async function getAppSettings(): Promise<AppSettings> {
     appName: data.app_name?.trim() || DEFAULT_APP_SETTINGS.appName,
     loadedFromDb: true,
   };
+}
+
+export const getAppSettings = unstable_cache(readAppSettings, ["app-settings"], {
+  revalidate: 60,
+  tags: [APP_SETTINGS_CACHE_TAG],
+});
+
+export async function updateAppName(appName: string): Promise<string> {
+  const name = appName.trim().slice(0, 80);
+  if (!name) {
+    throw new Error("Ievadiet sistēmas nosaukumu.");
+  }
+
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("app_settings")
+    .upsert({ id: 1, app_name: name }, { onConflict: "id" });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return name;
 }
