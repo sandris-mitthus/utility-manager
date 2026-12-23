@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import { useAdminMeterLookup } from "@/app/components/admin/use-admin-meter-lookup";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
@@ -23,6 +24,7 @@ import type { UtilityClient, UtilityMeter } from "@/app/lib/utility/types";
 type ClientMetersModalProps = {
   client: UtilityClient;
   onClose: () => void;
+  onSaved?: () => void;
 };
 
 const MAX_METER_HINTS = 20;
@@ -34,13 +36,13 @@ function meterMatchesQuery(meter: UtilityMeter, query: string): boolean {
   }
 
   const haystack = normalizeLookup(
-    `${meter.number} ${METER_TYPE_LABELS[meter.type]} ${meter.location}`,
+    `${meter.number} ${meter.typeCode} ${METER_TYPE_LABELS[meter.type]} ${meter.address} ${meter.location}`,
   );
   return haystack.includes(normalized);
 }
 
-export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
-  const { state, syncClientMeters } = useAdminData();
+export function ClientMetersModal({ client, onClose, onSaved }: ClientMetersModalProps) {
+  const { syncClientMeters } = useAdminData();
   const [attachedIds, setAttachedIds] = useState<string[]>(client.meterIds);
   const [query, setQuery] = useState("");
   const [hintsOpen, setHintsOpen] = useState(false);
@@ -72,10 +74,7 @@ export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
       hasUnsavedChanges,
     });
 
-  const meterById = useMemo(
-    () => new Map(state.meters.map((meter) => [meter.id, meter])),
-    [state.meters],
-  );
+  const { meters, meterById, searching } = useAdminMeterLookup(client.id, query);
   const attachedIdSet = useMemo(() => new Set(attachedIds), [attachedIds]);
   const attachedMeters = useMemo(
     () =>
@@ -91,7 +90,7 @@ export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
     }
 
     const matches: UtilityMeter[] = [];
-    for (const meter of state.meters) {
+    for (const meter of meters) {
       if (!attachedIdSet.has(meter.id) && meterMatchesQuery(meter, query)) {
         matches.push(meter);
       }
@@ -100,7 +99,7 @@ export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
       }
     }
     return matches;
-  }, [attachedIdSet, query, state.meters]);
+  }, [attachedIdSet, meters, query]);
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -141,6 +140,7 @@ export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
         return;
       }
 
+      onSaved?.();
       onClose();
     });
   }
@@ -242,7 +242,9 @@ export function ClientMetersModal({ client, onClose }: ClientMetersModalProps) {
                   role="listbox"
                   className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
                 >
-                  {hints.length === 0 ? (
+                  {searching && hints.length === 0 ? (
+                    <li className="px-3 py-2 text-sm text-zinc-500">Meklē skaitītājus…</li>
+                  ) : hints.length === 0 ? (
                     <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu skaitītāju</li>
                   ) : (
                     hints.map((meter) => (

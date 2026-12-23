@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ClientFormModal } from "@/app/components/admin/client-form-modal";
 import { ClientMetersModal } from "@/app/components/admin/client-meters-modal";
 import {
@@ -14,6 +14,7 @@ import {
 import {
   cardClassName,
   primaryButtonClassName,
+  secondaryButtonClassName,
   tableClassName,
 } from "@/app/components/ui/form-styles";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
@@ -25,19 +26,34 @@ import {
   IconLink,
   IconPencil,
   IconPlus,
+  IconSpinner,
   IconTrash,
 } from "@/app/components/ui/icons";
 import { TableEmptyRow } from "@/app/components/ui/table-empty-row";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
-import { normalizeLookup } from "@/app/lib/utility/helpers";
+import {
+  ADMIN_CLIENT_PAGE_SIZE,
+  ADMIN_CLIENT_SEARCH_DEBOUNCE_MS,
+  type AdminClientListPage,
+  type AdminClientListRow,
+} from "@/app/lib/utility/client-list";
 import type { UtilityClient } from "@/app/lib/utility/types";
 
-const VISIBLE_LIMIT = 200;
+type ClientListResponse = {
+  success?: boolean;
+  message?: string;
+  data?: AdminClientListPage;
+};
 
-export function AdminClientsTab() {
+export function AdminClientsTab({
+  initialPage,
+}: {
+  initialPage?: AdminClientListPage;
+}) {
   const { state, deleteClient } = useAdminData();
   const [draft, setDraft] = useState<UtilityClient | null>(null);
+  const [draftIsExisting, setDraftIsExisting] = useState(false);
   const [metersClient, setMetersClient] = useState<UtilityClient | null>(null);
   const [clientToDelete, setClientToDelete] = useState<UtilityClient | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -45,17 +61,146 @@ export function AdminClientsTab() {
     variant: FeedbackToastVariant;
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [rows, setRows] = useState<AdminClientListRow[]>(initialPage?.rows ?? []);
+  const [total, setTotal] = useState(initialPage?.total ?? 0);
+  const [loading, setLoading] = useState(!initialPage);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
+  const requestIdRef = useRef(0);
+  const skipInitialFetchRef = useRef(Boolean(initialPage));
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const hasMore = rows.length < total;
+
+  const fetchPage = useCallback(async (search: string, offset: number) => {
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(ADMIN_CLIENT_PAGE_SIZE),
+      q: search,
+    });
+    const response = await fetch(`/api/admin/clients?${params.toString()}`);
+    const json = (await response.json()) as ClientListResponse;
+
+    if (!response.ok || !json.success || !json.data) {
+      throw new Error(json.message || "Neizdevās ielādēt klientus.");
+    }
+
+    return json.data;
+  }, []);
+
+  const reloadFirstPage = useCallback(
+    async (search: string) => {
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      setLoading(true);
+
+      try {
+        const page = await fetchPage(search, 0);
+        if (requestIdRef.current !== requestId) {
+          return;
+        }
+        setRows(page.rows);
+        setTotal(page.total);
+      } catch (error) {
+        if (requestIdRef.current !== requestId) {
+          return;
+        }
+        setFeedback({
+          message: error instanceof Error ? error.message : "Neizdevās ielādēt klientus.",
+          variant: "error",
+        });
+      } finally {
+        if (requestIdRef.current === requestId) {
+          setLoading(false);
+        }
+      }
+    },
+    [fetchPage],
+  );
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, ADMIN_CLIENT_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [query]);
+
+  useEffect(() => {
+    if (skipInitialFetchRef.current && debouncedQuery === "") {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+
+    skipInitialFetchRef.current = false;
+    void reloadFirstPage(debouncedQuery);
+  }, [debouncedQuery, reloadFirstPage]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || loading || rows.length >= total) {
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    const requestId = requestIdRef.current;
+
+    try {
+      const page = await fetchPage(debouncedQuery, rows.length);
+      if (requestIdRef.current !== requestId) {
+        return;
+      }
+      setRows((current) => {
+        const seen = new Set(current.map((row) => row.client.id));
+        return [...current, ...page.rows.filter((row) => !seen.has(row.client.id))];
+      });
+      setTotal(page.total);
+    } catch (error) {
+      if (requestIdRef.current === requestId) {
+        setFeedback({
+          message: error instanceof Error ? error.message : "Neizdevās ielādēt nākamos klientus.",
+          variant: "error",
+        });
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [debouncedQuery, fetchPage, loading, rows.length, total]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasMore || loading || loadingMore) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMore();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, loadMore, loading, loadingMore, rows.length]);
 
   function openCreateForm() {
+    setDraftIsExisting(false);
     setDraft(createEmptyClient());
   }
 
   function openEditForm(client: UtilityClient) {
+    setDraftIsExisting(true);
     setDraft({ ...client });
   }
 
   function closeForm() {
     setDraft(null);
+  }
+
+  function handleClientSaved() {
+    void reloadFirstPage(debouncedQuery);
   }
 
   function openClientReadingForm(client: UtilityClient) {
@@ -96,50 +241,8 @@ export function AdminClientsTab() {
 
     setClientToDelete(null);
     setFeedback({ message: "Klients dzēsts.", variant: "success" });
+    void reloadFirstPage(debouncedQuery);
   }
-
-  const isExistingClient = draft
-    ? state.clients.some((client) => client.id === draft.id)
-    : false;
-  const addressesByClientId = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const meter of state.meters) {
-      const address = meter.address.trim();
-      if (!meter.clientId || !address) {
-        continue;
-      }
-      const current = map.get(meter.clientId) ?? [];
-      if (!current.includes(address)) {
-        current.push(address);
-      }
-      map.set(meter.clientId, current);
-    }
-    return map;
-  }, [state.meters]);
-  const filteredClients = useMemo(() => {
-    const normalized = normalizeLookup(query);
-    if (!normalized) {
-      return state.clients;
-    }
-
-    return state.clients.filter((client) => {
-      const addresses = addressesByClientId.get(client.id) ?? [client.address];
-      const haystack = normalizeLookup(
-        [
-          client.clientNumber,
-          client.name,
-          client.address,
-          client.email,
-          client.phone,
-          client.phoneExtra,
-          client.extraCode,
-          ...addresses,
-        ].join(" "),
-      );
-      return haystack.includes(normalized);
-    });
-  }, [addressesByClientId, query, state.clients]);
-  const visibleClients = filteredClients.slice(0, VISIBLE_LIMIT);
 
   return (
     <div className="space-y-6">
@@ -164,13 +267,13 @@ export function AdminClientsTab() {
           icon={<IconHash className="size-4" />}
           wrapperClassName="mb-4"
         />
-        {state.clients.length > 0 ? (
+        {total > 0 || rows.length > 0 ? (
           <p className="mb-3 text-sm text-zinc-500">
-            Rāda {visibleClients.length} no {filteredClients.length}
-            {filteredClients.length > visibleClients.length
-              ? ". Sašauriniet meklēšanu, lai redzētu pārējos."
-              : ""}
+            Rāda {rows.length} no {total}
+            {loading ? " · Meklē..." : ""}
           </p>
+        ) : loading ? (
+          <p className="mb-3 text-sm text-zinc-500">Ielādējam klientus…</p>
         ) : null}
         <table className={tableClassName}>
           <thead>
@@ -183,99 +286,117 @@ export function AdminClientsTab() {
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100">
-            {state.clients.length === 0 ? (
+            {!loading && total === 0 && !debouncedQuery ? (
               <TableEmptyRow
                 colSpan={5}
                 message="Nav klientu. Pievienojiet pirmo ierakstu ar pogu Pievienot."
               />
-            ) : visibleClients.length === 0 ? (
+            ) : !loading && rows.length === 0 ? (
               <TableEmptyRow colSpan={5} message="Nav klientu, kas atbilst meklēšanai." />
             ) : (
-              visibleClients.map((client) => {
-              const addresses = addressesByClientId.get(client.id) ?? [];
-              const shownAddresses = addresses.length > 0 ? addresses : [client.address];
-              return (
-              <tr key={client.id}>
-                <td className="px-3 py-3 font-medium text-zinc-900">
-                  {client.clientNumber}
-                  {client.extraCode ? (
-                    <span className="mt-1 block text-sm font-normal text-zinc-500">
-                      {client.extraCode}
-                    </span>
-                  ) : null}
-                </td>
-                <td className="px-3 py-3 text-zinc-700">
-                  {client.name ? <p className="font-medium text-zinc-900">{client.name}</p> : null}
-                  {shownAddresses.slice(0, 3).map((address) => (
-                    <p key={address} className="text-sm text-zinc-500">
-                      {address}
-                    </p>
-                  ))}
-                  {shownAddresses.length > 3 ? (
-                    <p className="text-sm text-zinc-500">un vēl {shownAddresses.length - 3}</p>
-                  ) : null}
-                </td>
-                <td className="px-3 py-3 text-sm text-zinc-700">
-                  {client.email ? <p>{client.email}</p> : null}
-                  {client.phone ? <p>{client.phone}</p> : null}
-                  {client.phoneExtra ? <p>{client.phoneExtra}</p> : null}
-                  {!client.email && !client.phone && !client.phoneExtra ? "—" : null}
-                </td>
-                <td className="px-3 py-3 text-zinc-700">{client.meterIds.length}</td>
-                <td className="px-3 py-3">
-                  <div className="flex flex-wrap gap-2">
-                    <TooltipIconButton
-                      tooltip="Atvērt klienta rādījumu formu"
-                      icon={<IconLink />}
-                      variant="secondary"
-                      onClick={() => openClientReadingForm(client)}
-                      disabled={!client.publicToken}
-                    />
-                    <TooltipIconButton
-                      tooltip="Kopēt rādījumu saiti klientam"
-                      icon={<IconCopy />}
-                      variant="secondary"
-                      onClick={() => void copyClientReadingLink(client)}
-                      disabled={!client.publicToken}
-                    />
-                    <TooltipIconButton
-                      tooltip="Piesaistīt skaitītājus klientam"
-                      icon={<IconGauge />}
-                      variant="secondary"
-                      onClick={() => setMetersClient(client)}
-                    />
-                    <TooltipIconButton
-                      tooltip="Labot klienta datus"
-                      icon={<IconPencil />}
-                      variant="secondary"
-                      onClick={() => openEditForm(client)}
-                    />
-                    <TooltipIconButton
-                      tooltip="Dzēst klientu"
-                      icon={<IconTrash />}
-                      variant="danger"
-                      onClick={() => setClientToDelete(client)}
-                    />
-                  </div>
-                </td>
-              </tr>
-              );
+              rows.map((row) => {
+                const client = row.client;
+                const shownAddresses = row.addresses.length > 0 ? row.addresses : [client.address];
+                return (
+                  <tr key={client.id}>
+                    <td className="px-3 py-3 font-medium text-zinc-900">
+                      {client.clientNumber}
+                      {client.extraCode ? (
+                        <span className="mt-1 block text-sm font-normal text-zinc-500">
+                          {client.extraCode}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3 text-zinc-700">
+                      {client.name ? <p className="font-medium text-zinc-900">{client.name}</p> : null}
+                      {shownAddresses.slice(0, 3).map((address) => (
+                        <p key={address} className="text-sm text-zinc-500">
+                          {address}
+                        </p>
+                      ))}
+                      {shownAddresses.length > 3 ? (
+                        <p className="text-sm text-zinc-500">un vēl {shownAddresses.length - 3}</p>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3 text-sm text-zinc-700">
+                      {client.email ? <p>{client.email}</p> : null}
+                      {client.phone ? <p>{client.phone}</p> : null}
+                      {client.phoneExtra ? <p>{client.phoneExtra}</p> : null}
+                      {!client.email && !client.phone && !client.phoneExtra ? "—" : null}
+                    </td>
+                    <td className="px-3 py-3 text-zinc-700">{client.meterIds.length}</td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-wrap gap-2">
+                        <TooltipIconButton
+                          tooltip="Atvērt klienta rādījumu formu"
+                          icon={<IconLink />}
+                          variant="secondary"
+                          onClick={() => openClientReadingForm(client)}
+                          disabled={!client.publicToken}
+                        />
+                        <TooltipIconButton
+                          tooltip="Kopēt rādījumu saiti klientam"
+                          icon={<IconCopy />}
+                          variant="secondary"
+                          onClick={() => void copyClientReadingLink(client)}
+                          disabled={!client.publicToken}
+                        />
+                        <TooltipIconButton
+                          tooltip="Piesaistīt skaitītājus klientam"
+                          icon={<IconGauge />}
+                          variant="secondary"
+                          onClick={() => setMetersClient(client)}
+                        />
+                        <TooltipIconButton
+                          tooltip="Labot klienta datus"
+                          icon={<IconPencil />}
+                          variant="secondary"
+                          onClick={() => openEditForm(client)}
+                        />
+                        <TooltipIconButton
+                          tooltip="Dzēst klientu"
+                          icon={<IconTrash />}
+                          variant="danger"
+                          onClick={() => setClientToDelete(client)}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
               })
             )}
           </tbody>
         </table>
+        {hasMore ? (
+          <div ref={sentinelRef} className="mt-4 flex justify-center">
+            <button
+              type="button"
+              className={secondaryButtonClassName}
+              disabled={loadingMore || loading}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? <IconSpinner /> : null}
+              {loadingMore ? "Ielādē..." : "Rādīt vairāk"}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {draft ? (
         <ClientFormModal
           client={draft}
-          isExisting={isExistingClient}
+          isExisting={draftIsExisting}
           onClose={closeForm}
+          onSaved={handleClientSaved}
         />
       ) : null}
 
       {metersClient ? (
-        <ClientMetersModal client={metersClient} onClose={() => setMetersClient(null)} />
+        <ClientMetersModal
+          client={metersClient}
+          onClose={() => setMetersClient(null)}
+          onSaved={handleClientSaved}
+        />
       ) : null}
 
       {clientToDelete ? (

@@ -23,10 +23,27 @@ import type {
 import { createLookupSubmissionToken } from "@/app/lib/security/lookup-token";
 import {
   getCurrentMonthKey,
+  METER_TYPE_LABELS,
   normalizeEmail,
   normalizeLookup,
   roundReading,
 } from "@/app/lib/utility/helpers";
+import { buildReadingsCsv } from "@/app/lib/utility/readings-csv";
+import {
+  ADMIN_CLIENT_PAGE_SIZE_MAX,
+  type AdminClientListPage,
+} from "@/app/lib/utility/client-list";
+import {
+  ADMIN_METER_PAGE_SIZE_MAX,
+  type AdminMeterListPage,
+} from "@/app/lib/utility/meter-list";
+import {
+  buildAdminSubmissionBoard,
+  sliceAdminSubmissionGroup,
+  type AdminSubmissionBoard,
+  type AdminSubmissionBoardView,
+  type AdminSubmissionGroup,
+} from "@/app/lib/utility/submission-board";
 import {
   getReadingWindowStatus,
   normalizeReadingWindowDays,
@@ -173,6 +190,8 @@ const READING_REMINDER_COLUMNS = [
 ];
 const CONTACT_SETTINGS_ATTEMPTS = 5;
 const ADMIN_DATA_PAGE_SIZE = 1000;
+const TARGETED_SUBMISSION_CLIENT_LIMIT = 150;
+const SUBMISSION_BOARD_CACHE_MS = 15_000;
 
 let meterBaselineColumnAvailable: boolean | null = null;
 let readingSubmissionTemplateColumnAvailable: boolean | null = null;
@@ -697,49 +716,88 @@ async function rollbackSubmittedReadings(
   await restoreMeterPreviousReadings(supabase, clientId, previousReadings);
 }
 
-async function loadClientRows(supabase: ReturnType<typeof createAdminClient>): Promise<ClientRow[]> {
-  const rows: ClientRow[] = [];
+async function countTableRows(
+  supabase: ReturnType<typeof createAdminClient>,
+  table: "clients" | "meters" | "readings_submissions",
+  month?: string,
+): Promise<number> {
+  let query = supabase.from(table).select("id", { count: "exact", head: true });
+  if (month) {
+    query = query.eq("month", month);
+  }
 
-  for (let from = 0; ; from += ADMIN_DATA_PAGE_SIZE) {
+  const result = await query;
+  if (result.error) {
+    throw new Error(result.error.message || `Failed to count ${table}`);
+  }
+
+  return result.count ?? 0;
+}
+
+async function loadAllPages<T>(
+  total: number,
+  loadPage: (from: number, to: number) => Promise<T[]>,
+): Promise<T[]> {
+  if (total <= 0) {
+    return [];
+  }
+
+  const pageCount = Math.ceil(total / ADMIN_DATA_PAGE_SIZE);
+  const pages = await Promise.all(
+    Array.from({ length: pageCount }, (_, index) => {
+      const from = index * ADMIN_DATA_PAGE_SIZE;
+      return loadPage(from, from + ADMIN_DATA_PAGE_SIZE - 1);
+    }),
+  );
+
+  return pages.flat();
+}
+
+async function loadClientRows(supabase: ReturnType<typeof createAdminClient>): Promise<ClientRow[]> {
+  const total = await countTableRows(supabase, "clients");
+  return loadAllPages(total, async (from, to) => {
     const clientsResult = await supabase
       .from("clients")
       .select(CLIENT_SELECT_COLUMNS)
       .order("client_number")
       .order("id")
-      .range(from, from + ADMIN_DATA_PAGE_SIZE - 1);
+      .range(from, to);
 
     if (clientsResult.error) {
       throw new Error(clientsResult.error.message || "Failed to load utility clients");
     }
 
-    const page = (clientsResult.data ?? []) as ClientRow[];
-    rows.push(...page);
-    if (page.length < ADMIN_DATA_PAGE_SIZE) {
-      return rows;
-    }
-  }
+    return (clientsResult.data ?? []) as ClientRow[];
+  });
 }
 
 async function loadMappedMeters(supabase: ReturnType<typeof createAdminClient>): Promise<UtilityMeter[]> {
-  const meterRows: MeterRow[] = [];
+  const firstPage = await queryMeterRows(supabase, async (columns) =>
+    supabase
+      .from("meters")
+      .select(columns)
+      .order("number")
+      .order("id")
+      .range(0, ADMIN_DATA_PAGE_SIZE - 1),
+  );
 
-  for (let from = 0; ; from += ADMIN_DATA_PAGE_SIZE) {
-    const page = await queryMeterRows(supabase, async (columns) =>
+  if (firstPage.length < ADMIN_DATA_PAGE_SIZE) {
+    return firstPage.map(mapMeter);
+  }
+
+  const total = await countTableRows(supabase, "meters");
+  const rest = await loadAllPages(Math.max(0, total - ADMIN_DATA_PAGE_SIZE), async (from, to) =>
+    queryMeterRows(supabase, async (columns) =>
       supabase
         .from("meters")
         .select(columns)
         .order("number")
         .order("id")
-        .range(from, from + ADMIN_DATA_PAGE_SIZE - 1),
-    );
+        .range(from + ADMIN_DATA_PAGE_SIZE, to + ADMIN_DATA_PAGE_SIZE),
+    ),
+  );
 
-    meterRows.push(...page);
-    if (page.length < ADMIN_DATA_PAGE_SIZE) {
-      break;
-    }
-  }
-
-  return meterRows.map(mapMeter);
+  return [...firstPage, ...rest].map(mapMeter);
 }
 
 async function loadClientsAndMeters(
@@ -757,27 +815,41 @@ async function loadSubmissionRows(
   supabase: ReturnType<typeof createAdminClient>,
   submissionsMonth: string,
 ): Promise<SubmissionRow[]> {
-  const submissionRows: SubmissionRow[] = [];
+  const firstPageResult = await supabase
+    .from("readings_submissions")
+    .select("client_id, month, submitted_at, readings")
+    .eq("month", submissionsMonth)
+    .order("submitted_at", { ascending: false })
+    .order("client_id")
+    .range(0, ADMIN_DATA_PAGE_SIZE - 1);
 
-  for (let from = 0; ; from += ADMIN_DATA_PAGE_SIZE) {
+  if (firstPageResult.error) {
+    throw new Error(firstPageResult.error.message || "Failed to load utility submissions");
+  }
+
+  const firstPage = (firstPageResult.data ?? []) as SubmissionRow[];
+  if (firstPage.length < ADMIN_DATA_PAGE_SIZE) {
+    return firstPage;
+  }
+
+  const total = await countTableRows(supabase, "readings_submissions", submissionsMonth);
+  const rest = await loadAllPages(Math.max(0, total - ADMIN_DATA_PAGE_SIZE), async (from, to) => {
     const submissionsResult = await supabase
       .from("readings_submissions")
       .select("client_id, month, submitted_at, readings")
       .eq("month", submissionsMonth)
       .order("submitted_at", { ascending: false })
       .order("client_id")
-      .range(from, from + ADMIN_DATA_PAGE_SIZE - 1);
+      .range(from + ADMIN_DATA_PAGE_SIZE, to + ADMIN_DATA_PAGE_SIZE);
 
     if (submissionsResult.error) {
       throw new Error(submissionsResult.error.message || "Failed to load utility submissions");
     }
 
-    const page = (submissionsResult.data ?? []) as SubmissionRow[];
-    submissionRows.push(...page);
-    if (page.length < ADMIN_DATA_PAGE_SIZE) {
-      return submissionRows;
-    }
-  }
+    return (submissionsResult.data ?? []) as SubmissionRow[];
+  });
+
+  return [...firstPage, ...rest];
 }
 
 async function loadSubmissionsForMonth(
@@ -801,6 +873,202 @@ export async function loadAdminClients(): Promise<UtilityClient[]> {
   const supabase = createAdminClient();
   const [clientRows, meters] = await Promise.all([loadClientRows(supabase), loadMappedMeters(supabase)]);
   return attachMeterIds(clientRows, meters);
+}
+
+export const ADMIN_METER_SEARCH_LIMIT = 20;
+
+export {
+  ADMIN_CLIENT_PAGE_SIZE,
+  ADMIN_CLIENT_PAGE_SIZE_MAX,
+} from "@/app/lib/utility/client-list";
+export type { AdminClientListPage, AdminClientListRow } from "@/app/lib/utility/client-list";
+
+type AdminClientListRpcRow = {
+  id: string;
+  client_number: string;
+  name?: string | null;
+  address: string;
+  email?: string | null;
+  phone?: string | null;
+  phone_extra?: string | null;
+  extra_code?: string | null;
+  public_token: string;
+};
+
+function clientListAddresses(client: UtilityClient, meters: UtilityMeter[]): string[] {
+  const addresses: string[] = [];
+  for (const meter of meters) {
+    if (meter.clientId !== client.id) {
+      continue;
+    }
+    const address = meter.address.trim();
+    if (address && !addresses.includes(address)) {
+      addresses.push(address);
+    }
+  }
+  return addresses;
+}
+
+export async function loadAdminClientListPage(options: {
+  query?: string;
+  offset: number;
+  limit: number;
+}): Promise<AdminClientListPage> {
+  requireDb();
+  const supabase = createAdminClient();
+  const offset = Math.max(0, options.offset);
+  const limit = Math.min(Math.max(1, options.limit), ADMIN_CLIENT_PAGE_SIZE_MAX);
+  const result = await supabase.rpc("admin_client_list_page", {
+    search: options.query?.trim() ?? "",
+    page_offset: offset,
+    page_limit: limit,
+  });
+
+  if (result.error) {
+    throw new Error(result.error.message || "Neizdevās ielādēt klientus.");
+  }
+
+  const rawPayload =
+    typeof result.data === "string" ? (JSON.parse(result.data) as unknown) : result.data;
+  const payload = (rawPayload ?? {}) as {
+    total?: number;
+    rows?: AdminClientListRpcRow[];
+  };
+  const clientRows = (payload.rows ?? []).map((row) => ({
+    id: row.id,
+    client_number: row.client_number,
+    name: row.name,
+    address: row.address,
+    email: row.email,
+    phone: row.phone,
+    phone_extra: row.phone_extra,
+    extra_code: row.extra_code,
+    public_token: row.public_token,
+  }));
+  const meters = await loadMeterRowsForClientIds(
+    supabase,
+    clientRows.map((row) => row.id),
+  );
+  const clients = attachMeterIds(clientRows, meters);
+
+  return {
+    rows: clients.map((client) => ({
+      client,
+      addresses: clientListAddresses(client, meters),
+    })),
+    total: Number(payload.total ?? 0),
+    offset,
+    limit,
+  };
+}
+
+type AdminMeterListRpcClient = {
+  id: string;
+  client_number: string;
+  name?: string | null;
+  address: string;
+  email?: string | null;
+  phone?: string | null;
+  phone_extra?: string | null;
+  extra_code?: string | null;
+  public_token: string;
+};
+
+type AdminMeterListRpcRow = MeterRow & {
+  client?: AdminMeterListRpcClient | null;
+};
+
+function mapMeterListClient(client: AdminMeterListRpcClient | null | undefined): UtilityClient | null {
+  if (!client?.id) {
+    return null;
+  }
+
+  return mapClientRow(
+    {
+      id: client.id,
+      client_number: client.client_number,
+      name: client.name,
+      address: client.address,
+      email: client.email,
+      phone: client.phone,
+      phone_extra: client.phone_extra,
+      extra_code: client.extra_code,
+      public_token: client.public_token,
+    },
+    [],
+  );
+}
+
+export async function loadAdminMeterListPage(options: {
+  query?: string;
+  offset: number;
+  limit: number;
+}): Promise<AdminMeterListPage> {
+  requireDb();
+  const supabase = createAdminClient();
+  const offset = Math.max(0, options.offset);
+  const limit = Math.min(Math.max(1, options.limit), ADMIN_METER_PAGE_SIZE_MAX);
+  const result = await supabase.rpc("admin_meter_list_page", {
+    search: options.query?.trim() ?? "",
+    page_offset: offset,
+    page_limit: limit,
+  });
+
+  if (result.error) {
+    throw new Error(result.error.message || "Neizdevās ielādēt skaitītājus.");
+  }
+
+  const rawPayload =
+    typeof result.data === "string" ? (JSON.parse(result.data) as unknown) : result.data;
+  const payload = (rawPayload ?? {}) as {
+    total?: number;
+    rows?: AdminMeterListRpcRow[];
+  };
+
+  return {
+    rows: (payload.rows ?? []).map((row) => ({
+      meter: mapMeter(row),
+      client: mapMeterListClient(row.client),
+    })),
+    total: Number(payload.total ?? 0),
+    offset,
+    limit,
+  };
+}
+
+export async function loadAdminMetersForClient(clientId: string): Promise<UtilityMeter[]> {
+  requireDb();
+  const supabase = createAdminClient();
+  return loadMeterRowsForClientIds(supabase, [clientId]);
+}
+
+export async function searchAdminMeters(query: string): Promise<UtilityMeter[]> {
+  requireDb();
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return [];
+  }
+
+  const supabase = createAdminClient();
+  const normalized = normalizeLookup(trimmed);
+  const matchingTypes = (Object.keys(METER_TYPE_LABELS) as Array<keyof typeof METER_TYPE_LABELS>).filter(
+    (type) => normalizeLookup(METER_TYPE_LABELS[type]).includes(normalized),
+  );
+  const orFilter = [
+    postgrestIlikeOrFilter(["number", "type_code", "address", "location"], trimmed),
+    ...matchingTypes.map((type) => `type.eq.${type}`),
+  ].join(",");
+  const meterRows = await queryMeterRows(supabase, async (columns) =>
+    supabase
+      .from("meters")
+      .select(columns)
+      .or(orFilter)
+      .order("number")
+      .order("id")
+      .limit(ADMIN_METER_SEARCH_LIMIT),
+  );
+
+  return meterRows.map(mapMeter);
 }
 
 export async function loadAdminMeters(): Promise<UtilityMeter[]> {
@@ -884,8 +1152,363 @@ export async function loadAdminSubmissions(submissionsMonth = getCurrentMonthKey
   return enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters);
 }
 
+export async function loadAdminSubmissionBoard(submissionsMonth = getCurrentMonthKey()) {
+  requireDb();
+  const supabase = createAdminClient();
+  const { clients, meters } = await loadClientsAndMeters(supabase);
+  const submissions = await loadSubmissionsForMonth(supabase, submissionsMonth, meters);
+  return buildAdminSubmissionBoard(clients, meters, submissions, submissionsMonth);
+}
+
+type SubmissionBoardCacheEntry = {
+  expiresAt: number;
+  promise: Promise<AdminSubmissionBoard>;
+};
+
+const submissionBoardCache = new Map<string, SubmissionBoardCacheEntry>();
+const submissionBoardViewInflight = new Map<string, Promise<AdminSubmissionBoardView>>();
+
+function invalidateAdminSubmissionBoardCache(month?: string) {
+  if (month) {
+    submissionBoardCache.delete(month);
+    return;
+  }
+  submissionBoardCache.clear();
+}
+
+async function loadCachedAdminSubmissionBoard(month: string): Promise<AdminSubmissionBoard> {
+  const cached = submissionBoardCache.get(month);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.promise;
+  }
+
+  const promise = loadAdminSubmissionBoard(month);
+  submissionBoardCache.set(month, {
+    expiresAt: Date.now() + SUBMISSION_BOARD_CACHE_MS,
+    promise,
+  });
+
+  try {
+    return await promise;
+  } catch (error) {
+    submissionBoardCache.delete(month);
+    throw error;
+  }
+}
+
+async function loadClientRowsByIds(
+  supabase: ReturnType<typeof createAdminClient>,
+  clientIds: string[],
+): Promise<ClientRow[]> {
+  if (clientIds.length === 0) {
+    return [];
+  }
+
+  const result = await supabase
+    .from("clients")
+    .select(CLIENT_SELECT_COLUMNS)
+    .in("id", clientIds)
+    .order("client_number")
+    .order("id");
+
+  if (result.error) {
+    throw new Error(result.error.message || "Failed to load utility clients");
+  }
+
+  return (result.data ?? []) as ClientRow[];
+}
+
+async function loadMeterRowsForClientIds(
+  supabase: ReturnType<typeof createAdminClient>,
+  clientIds: string[],
+): Promise<UtilityMeter[]> {
+  if (clientIds.length === 0) {
+    return [];
+  }
+
+  const meterRows = await queryMeterRows(supabase, async (columns) =>
+    supabase.from("meters").select(columns).in("client_id", clientIds).order("number").order("id"),
+  );
+
+  return meterRows.map(mapMeter);
+}
+
+async function loadClientPageRows(
+  supabase: ReturnType<typeof createAdminClient>,
+  options: {
+    includeIds?: string[];
+    excludeIds?: string[];
+    offset: number;
+    limit: number;
+  },
+): Promise<{ rows: ClientRow[]; total: number }> {
+  if (options.includeIds && options.includeIds.length === 0) {
+    return { rows: [], total: 0 };
+  }
+
+  let query = supabase
+    .from("clients")
+    .select(CLIENT_SELECT_COLUMNS, { count: "exact" })
+    .order("client_number")
+    .order("id")
+    .range(options.offset, options.offset + options.limit - 1);
+
+  if (options.includeIds) {
+    query = query.in("id", options.includeIds);
+  }
+
+  if (options.excludeIds && options.excludeIds.length > 0) {
+    query = query.not("id", "in", `(${options.excludeIds.join(",")})`);
+  }
+
+  const result = await query;
+  if (result.error) {
+    throw new Error(result.error.message || "Failed to load utility clients");
+  }
+
+  return {
+    rows: (result.data ?? []) as ClientRow[],
+    total: result.count ?? 0,
+  };
+}
+
+function fullySubmittedClientIds(
+  submissions: UtilitySubmission[],
+  meters: UtilityMeter[],
+): { fullySubmittedIds: string[]; submittedMeterCount: number } {
+  const metersByClientId = new Map<string, UtilityMeter[]>();
+  for (const meter of meters) {
+    const current = metersByClientId.get(meter.clientId) ?? [];
+    current.push(meter);
+    metersByClientId.set(meter.clientId, current);
+  }
+
+  const fullySubmittedIds: string[] = [];
+  let submittedMeterCount = 0;
+
+  for (const submission of submissions) {
+    const clientMeters = metersByClientId.get(submission.clientId) ?? [];
+    const clientSubmittedMeterCount = clientMeters.filter(
+      (meter) => submission.readings[meter.id] !== undefined,
+    ).length;
+    submittedMeterCount += clientSubmittedMeterCount;
+
+    if (clientMeters.length > 0 && clientSubmittedMeterCount === clientMeters.length) {
+      fullySubmittedIds.push(submission.clientId);
+    }
+  }
+
+  return { fullySubmittedIds, submittedMeterCount };
+}
+
+async function buildBoardRowsForClients(
+  supabase: ReturnType<typeof createAdminClient>,
+  month: string,
+  clientRows: ClientRow[],
+  submissions: UtilitySubmission[],
+  knownMeters?: UtilityMeter[],
+): Promise<AdminSubmissionBoard> {
+  const clientIds = clientRows.map((client) => client.id);
+  const clientIdSet = new Set(clientIds);
+  const reusedMeters = knownMeters?.filter((meter) => clientIdSet.has(meter.clientId)) ?? [];
+  const reusedClientIds = new Set(reusedMeters.map((meter) => meter.clientId));
+  const missingClientIds = clientIds.filter((clientId) => !reusedClientIds.has(clientId));
+  const meters = [
+    ...reusedMeters,
+    ...(await loadMeterRowsForClientIds(supabase, missingClientIds)),
+  ];
+  const clients = clientRows.map((client) => mapClientRow(client));
+  const pageSubmissions = submissions.filter((submission) => clientIdSet.has(submission.clientId));
+  return buildAdminSubmissionBoard(
+    clients,
+    meters,
+    enrichSubmissionsWithBaselines(pageSubmissions, meters),
+    month,
+  );
+}
+
+async function loadTargetedAdminSubmissionBoardView(
+  month: string,
+  submittedOffset: number,
+  pendingOffset: number,
+  submittedLimit: number,
+  pendingLimit: number,
+): Promise<AdminSubmissionBoardView | null> {
+  const supabase = createAdminClient();
+  const [submissionRows, clientCount, meterCount] = await Promise.all([
+    loadSubmissionRows(supabase, month),
+    countTableRows(supabase, "clients"),
+    countTableRows(supabase, "meters"),
+  ]);
+
+  if (submissionRows.length > TARGETED_SUBMISSION_CLIENT_LIMIT) {
+    return null;
+  }
+
+  const submissions = submissionRows.map(mapSubmission);
+  const submittedClientIds = [...new Set(submissions.map((submission) => submission.clientId))];
+  const submittedClientMeters = await loadMeterRowsForClientIds(supabase, submittedClientIds);
+  const { fullySubmittedIds, submittedMeterCount } = fullySubmittedClientIds(
+    submissions,
+    submittedClientMeters,
+  );
+
+  const [submittedPage, pendingPage] = await Promise.all([
+    loadClientPageRows(supabase, {
+      includeIds: fullySubmittedIds,
+      offset: submittedOffset,
+      limit: submittedLimit,
+    }),
+    loadClientPageRows(supabase, {
+      excludeIds: fullySubmittedIds,
+      offset: pendingOffset,
+      limit: pendingLimit,
+    }),
+  ]);
+
+  const [submittedBoard, pendingBoard] = await Promise.all([
+    buildBoardRowsForClients(
+      supabase,
+      month,
+      submittedPage.rows,
+      submissions,
+      submittedClientMeters,
+    ),
+    buildBoardRowsForClients(
+      supabase,
+      month,
+      pendingPage.rows,
+      submissions,
+      submittedClientMeters,
+    ),
+  ]);
+
+  return {
+    summary: {
+      clientCount,
+      submittedClientCount: fullySubmittedIds.length,
+      pendingClientCount: Math.max(0, clientCount - fullySubmittedIds.length),
+      meterCount,
+      submittedMeterCount,
+    },
+    submitted: {
+      rows: submittedBoard.submittedRows,
+      total: submittedPage.total,
+      offset: submittedOffset,
+      limit: submittedLimit,
+    },
+    pending: {
+      rows: pendingBoard.pendingRows,
+      total: pendingPage.total,
+      offset: pendingOffset,
+      limit: pendingLimit,
+    },
+  };
+}
+
+export async function loadAdminSubmissionBoardView(options: {
+  month: string;
+  group?: AdminSubmissionGroup;
+  offset: number;
+  limit: number;
+}): Promise<AdminSubmissionBoardView> {
+  requireDb();
+
+  const submittedOffset = options.group === "pending" ? 0 : options.offset;
+  const pendingOffset = options.group === "submitted" ? 0 : options.offset;
+  const submittedLimit = options.group === "pending" ? 1 : options.limit;
+  const pendingLimit = options.group === "submitted" ? 1 : options.limit;
+  const inflightKey = [
+    options.month,
+    options.group ?? "both",
+    options.offset,
+    options.limit,
+  ].join(":");
+
+  const existing = submissionBoardViewInflight.get(inflightKey);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async () => {
+    const targeted = await loadTargetedAdminSubmissionBoardView(
+      options.month,
+      submittedOffset,
+      pendingOffset,
+      submittedLimit,
+      pendingLimit,
+    );
+
+    if (targeted) {
+      return targeted;
+    }
+
+    const board = await loadCachedAdminSubmissionBoard(options.month);
+    return {
+      summary: board.summary,
+      submitted: sliceAdminSubmissionGroup(board.submittedRows, submittedOffset, submittedLimit),
+      pending: sliceAdminSubmissionGroup(board.pendingRows, pendingOffset, pendingLimit),
+    };
+  })();
+
+  submissionBoardViewInflight.set(inflightKey, promise);
+
+  try {
+    return await promise;
+  } finally {
+    submissionBoardViewInflight.delete(inflightKey);
+  }
+}
+
+export async function loadUtilityAdminShellState(): Promise<UtilityState> {
+  requireDb();
+  const supabase = createAdminClient();
+  const [settingsRow, appSettings] = await Promise.all([
+    queryContactSettingsRow(supabase, { includeAdminFields: true }),
+    getAppSettings(),
+  ]);
+
+  return {
+    clients: [],
+    meters: [],
+    submissions: [],
+    settings: mapAdminSettings(settingsRow),
+    appName: appSettings.appName,
+    logoVersion: appSettings.hasLogo ? appSettings.logoVersion : "",
+    logoHeightPx: appSettings.logoHeightPx,
+    publicSiteUrl: appSettings.publicSiteUrl,
+  };
+}
+
+export async function loadAdminReadingsCsv(month: string): Promise<string> {
+  requireDb();
+  const supabase = createAdminClient();
+  const submissionRows = await loadSubmissionRows(supabase, month);
+  const submissions = submissionRows.map(mapSubmission);
+  const clientIds = [...new Set(submissions.map((submission) => submission.clientId))];
+  const [clientRows, meters] = await Promise.all([
+    loadClientRowsByIds(supabase, clientIds),
+    loadMeterRowsForClientIds(supabase, clientIds),
+  ]);
+  return buildReadingsCsv({
+    clients: clientRows.map((client) => mapClientRow(client)),
+    meters,
+    submissions,
+    month,
+  });
+}
+
 function escapeIlike(value: string): string {
   return value.replace(/[%_\\]/g, (match) => `\\${match}`);
+}
+
+function quotePostgrestFilterValue(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function postgrestIlikeOrFilter(columns: string[], raw: string): string {
+  const quoted = quotePostgrestFilterValue(`%${escapeIlike(raw)}%`);
+  return columns.map((column) => `${column}.ilike.${quoted}`).join(",");
 }
 
 async function findPublicClientRow(
@@ -1476,7 +2099,9 @@ export async function submitReadingsInDb(
       validatedSubmission,
       requireGoogleSheetSync,
     );
+    invalidateAdminSubmissionBoardCache(month);
   } catch (error) {
+    invalidateAdminSubmissionBoardCache(month);
     if (requireGoogleSheetSync) {
       try {
         if (existing) {
@@ -1588,6 +2213,7 @@ export async function upsertEmailReadingsInDb(
     submittedAt,
   );
 
+  invalidateAdminSubmissionBoardCache(month);
   return existing ? "merged" : "created";
 }
 

@@ -2,7 +2,26 @@ import { NextRequest } from "next/server";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
 import { utilityClientSchema, deleteIdQuerySchema } from "@/app/lib/utility/schemas";
-import { deleteClientById, loadAdminClients, upsertClient } from "@/app/lib/utility/repository";
+import {
+  ADMIN_CLIENT_PAGE_SIZE,
+  ADMIN_CLIENT_PAGE_SIZE_MAX,
+} from "@/app/lib/utility/client-list";
+import {
+  deleteClientById,
+  loadAdminClientListPage,
+  loadAdminClients,
+  upsertClient,
+} from "@/app/lib/utility/repository";
+
+function parseNonNegativeInt(value: string | null, fallback: number): number | null {
+  if (value === null || value === "") {
+    return fallback;
+  }
+  if (!/^\d+$/.test(value)) {
+    return null;
+  }
+  return Number(value);
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminRead(request);
@@ -10,9 +29,42 @@ export async function GET(request: NextRequest) {
     return auth.response;
   }
 
+  const wantsPage =
+    request.nextUrl.searchParams.has("limit") ||
+    request.nextUrl.searchParams.has("offset") ||
+    request.nextUrl.searchParams.has("q");
+
   try {
-    const clients = await loadAdminClients();
-    return Response.json({ success: true, data: clients });
+    if (!wantsPage) {
+      const clients = await loadAdminClients();
+      return Response.json({ success: true, data: clients });
+    }
+
+    const offset = parseNonNegativeInt(request.nextUrl.searchParams.get("offset"), 0);
+    const limit = parseNonNegativeInt(
+      request.nextUrl.searchParams.get("limit"),
+      ADMIN_CLIENT_PAGE_SIZE,
+    );
+
+    if (
+      offset === null ||
+      limit === null ||
+      offset > 100_000 ||
+      limit < 1 ||
+      limit > ADMIN_CLIENT_PAGE_SIZE_MAX
+    ) {
+      return Response.json(
+        { success: false, message: "Nederīgi klientu saraksta parametri." },
+        { status: 400 },
+      );
+    }
+
+    const page = await loadAdminClientListPage({
+      query: request.nextUrl.searchParams.get("q") ?? "",
+      offset,
+      limit,
+    });
+    return Response.json({ success: true, data: page });
   } catch (error) {
     return Response.json(
       {

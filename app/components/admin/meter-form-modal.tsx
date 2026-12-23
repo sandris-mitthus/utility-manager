@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import { useAdminClientLookup } from "@/app/components/admin/use-admin-client-lookup";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
@@ -40,7 +41,9 @@ const METER_TYPES = Object.keys(METER_TYPE_LABELS) as MeterType[];
 type MeterFormModalProps = {
   meter: UtilityMeter;
   isExisting: boolean;
+  initialClient?: UtilityClient | null;
   onClose: () => void;
+  onSaved?: () => void;
 };
 
 const MAX_CLIENT_HINTS = 20;
@@ -57,8 +60,14 @@ function clientMatchesQuery(client: UtilityClient, query: string): boolean {
   return haystack.includes(normalized);
 }
 
-export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalProps) {
-  const { state, saveMeter } = useAdminData();
+export function MeterFormModal({
+  meter,
+  isExisting,
+  initialClient = null,
+  onClose,
+  onSaved,
+}: MeterFormModalProps) {
+  const { saveMeter } = useAdminData();
   const initialValidUntil = meter.validUntil || meter.verificationDate;
   const [number, setNumber] = useState(meter.number);
   const [type, setType] = useState<MeterType>(meter.type);
@@ -158,10 +167,8 @@ export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalPro
   const { confirmCloseOpen, requestBackdropClose, dismissConfirmClose, confirmClose } =
     useModalKeyboard({ onClose, formRef, hasUnsavedChanges });
 
-  const clientById = useMemo(
-    () => new Map(state.clients.map((client) => [client.id, client])),
-    [state.clients],
-  );
+  const pinnedClients = useMemo(() => [initialClient], [initialClient]);
+  const { clients, clientById, searching } = useAdminClientLookup(addressQuery, pinnedClients);
   const selectedClient = selectedClientId ? clientById.get(selectedClientId) ?? null : null;
 
   const addressHints = useMemo(() => {
@@ -170,7 +177,7 @@ export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalPro
     }
 
     const matches: UtilityClient[] = [];
-    for (const client of state.clients) {
+    for (const client of clients) {
       if (clientMatchesQuery(client, addressQuery)) {
         matches.push(client);
       }
@@ -179,7 +186,7 @@ export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalPro
       }
     }
     return matches;
-  }, [addressQuery, state.clients]);
+  }, [addressQuery, clients]);
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -246,6 +253,7 @@ export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalPro
         return;
       }
 
+      onSaved?.();
       onClose();
     });
   }
@@ -365,7 +373,9 @@ export function MeterFormModal({ meter, isExisting, onClose }: MeterFormModalPro
                 role="listbox"
                 className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
               >
-                {addressHints.length === 0 ? (
+                {searching && addressHints.length === 0 ? (
+                  <li className="px-3 py-2 text-sm text-zinc-500">Meklē klientus…</li>
+                ) : addressHints.length === 0 ? (
                   <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu adrešu</li>
                 ) : (
                   addressHints.map((client) => (

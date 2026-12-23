@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import { useAdminMeterLookup } from "@/app/components/admin/use-admin-meter-lookup";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
@@ -24,6 +25,7 @@ type ClientFormModalProps = {
   client: UtilityClient;
   isExisting: boolean;
   onClose: () => void;
+  onSaved?: () => void;
 };
 
 const MAX_METER_HINTS = 20;
@@ -40,8 +42,8 @@ function meterMatchesQuery(meter: UtilityMeter, query: string): boolean {
   return haystack.includes(normalized);
 }
 
-export function ClientFormModal({ client, isExisting, onClose }: ClientFormModalProps) {
-  const { state, saveClient, syncClientMeters } = useAdminData();
+export function ClientFormModal({ client, isExisting, onClose, onSaved }: ClientFormModalProps) {
+  const { saveClient, syncClientMeters } = useAdminData();
   const [clientNumber, setClientNumber] = useState(client.clientNumber);
   const [name, setName] = useState(client.name);
   const [address, setAddress] = useState(client.address);
@@ -108,10 +110,7 @@ export function ClientFormModal({ client, isExisting, onClose }: ClientFormModal
       hasUnsavedChanges,
     });
 
-  const meterById = useMemo(
-    () => new Map(state.meters.map((meter) => [meter.id, meter])),
-    [state.meters],
-  );
+  const { meters, meterById, searching } = useAdminMeterLookup(client.id, query);
   const attachedIdSet = useMemo(() => new Set(attachedIds), [attachedIds]);
   const attachedMeters = useMemo(
     () =>
@@ -127,7 +126,7 @@ export function ClientFormModal({ client, isExisting, onClose }: ClientFormModal
     }
 
     const matches: UtilityMeter[] = [];
-    for (const meter of state.meters) {
+    for (const meter of meters) {
       if (!attachedIdSet.has(meter.id) && meterMatchesQuery(meter, query)) {
         matches.push(meter);
       }
@@ -136,7 +135,7 @@ export function ClientFormModal({ client, isExisting, onClose }: ClientFormModal
       }
     }
     return matches;
-  }, [attachedIdSet, query, state.meters]);
+  }, [attachedIdSet, meters, query]);
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -202,6 +201,7 @@ export function ClientFormModal({ client, isExisting, onClose }: ClientFormModal
         return;
       }
 
+      onSaved?.();
       onClose();
     });
   }
@@ -405,7 +405,9 @@ export function ClientFormModal({ client, isExisting, onClose }: ClientFormModal
                   role="listbox"
                   className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
                 >
-                  {hints.length === 0 ? (
+                  {searching && hints.length === 0 ? (
+                    <li className="px-3 py-2 text-sm text-zinc-500">Meklē skaitītājus…</li>
+                  ) : hints.length === 0 ? (
                     <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu skaitītāju</li>
                   ) : (
                     hints.map((meter) => (

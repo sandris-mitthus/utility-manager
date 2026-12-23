@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import { ActionButton } from "@/app/components/ui/action-button";
 import {
@@ -13,7 +13,14 @@ import {
   statusBadgeClassName,
   tableClassName,
 } from "@/app/components/ui/form-styles";
-import { IconAngleLeft, IconDownload, IconHome, IconRefresh, IconSend } from "@/app/components/ui/icons";
+import {
+  IconAngleLeft,
+  IconDownload,
+  IconHome,
+  IconRefresh,
+  IconSend,
+  IconSpinner,
+} from "@/app/components/ui/icons";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import {
@@ -26,7 +33,15 @@ import {
   METER_TYPE_LABELS,
 } from "@/app/lib/utility/helpers";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
-import { buildReadingsCsv, downloadReadingsCsv } from "@/app/lib/utility/readings-csv";
+import { downloadReadingsCsv } from "@/app/lib/utility/readings-csv";
+import {
+  ADMIN_SUBMISSION_PAGE_SIZE,
+  type AdminSubmissionBoardRow,
+  type AdminSubmissionBoardSummary,
+  type AdminSubmissionBoardView,
+  type AdminSubmissionGroup,
+  type AdminSubmissionGroupPage,
+} from "@/app/lib/utility/submission-board";
 
 type FeedbackState = {
   message: string;
@@ -42,106 +57,236 @@ type GoogleSheetSyncResponse = {
   };
 };
 
-export function AdminSubmissionsTab() {
-  const { state, reloadState, csrfToken } = useAdminData();
+type SubmissionBoardResponse = {
+  success?: boolean;
+  message?: string;
+  data?: {
+    summary: AdminSubmissionBoardSummary;
+    submitted: AdminSubmissionGroupPage;
+    pending: AdminSubmissionGroupPage;
+  };
+};
+
+type SubmissionGroupResponse = {
+  success?: boolean;
+  message?: string;
+  data?: AdminSubmissionGroupPage & {
+    group: AdminSubmissionGroup;
+    summary: AdminSubmissionBoardSummary;
+  };
+};
+
+type GroupState = {
+  rows: AdminSubmissionBoardRow[];
+  total: number;
+  loadingMore: boolean;
+};
+
+const EMPTY_GROUP: GroupState = {
+  rows: [],
+  total: 0,
+  loadingMore: false,
+};
+
+export function AdminSubmissionsTab({
+  initialMonth,
+  initialBoard,
+}: {
+  initialMonth?: string;
+  initialBoard?: AdminSubmissionBoardView;
+}) {
+  const { csrfToken } = useAdminData();
   const currentMonth = getCurrentMonthKey();
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
-  const [loadedMonths, setLoadedMonths] = useState<Set<string>>(() => new Set([currentMonth]));
-  const [loadingMonth, setLoadingMonth] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<"google-sheet" | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState(initialMonth ?? currentMonth);
+  const [pendingAction, setPendingAction] = useState<"google-sheet" | "csv" | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [summary, setSummary] = useState<AdminSubmissionBoardSummary | null>(
+    initialBoard?.summary ?? null,
+  );
+  const [summaryMonth, setSummaryMonth] = useState<string | null>(
+    initialBoard && initialMonth ? initialMonth : null,
+  );
+  const [submittedGroup, setSubmittedGroup] = useState<GroupState>(
+    initialBoard
+      ? {
+          rows: initialBoard.submitted.rows,
+          total: initialBoard.submitted.total,
+          loadingMore: false,
+        }
+      : EMPTY_GROUP,
+  );
+  const [pendingGroup, setPendingGroup] = useState<GroupState>(
+    initialBoard
+      ? {
+          rows: initialBoard.pending.rows,
+          total: initialBoard.pending.total,
+          loadingMore: false,
+        }
+      : EMPTY_GROUP,
+  );
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const loadingMoreRef = useRef({ submitted: false, pending: false });
+  const [useServerBoard, setUseServerBoard] = useState(Boolean(initialBoard && initialMonth));
   const previousMonthKey = shiftMonthKey(selectedMonth, -1);
   const previousMonthLabel = formatMonthNameNominative(previousMonthKey);
   const isCurrentMonth = selectedMonth === currentMonth;
-
-  const { rows, submittedRows, pendingRows, meterCount, submittedMeterCount } = useMemo(() => {
-    const submissionByClientId = new Map(
-      state.submissions
-        .filter((submission) => submission.month === selectedMonth)
-        .map((submission) => [submission.clientId, submission]),
-    );
-    const metersByClientId = new Map<string, SubmissionRow["meters"]>();
-    for (const meter of state.meters) {
-      const current = metersByClientId.get(meter.clientId) ?? [];
-      current.push(meter);
-      metersByClientId.set(meter.clientId, current);
-    }
-
-    const nextRows = state.clients.map((client) => {
-      const submission = submissionByClientId.get(client.id);
-      const meters = metersByClientId.get(client.id) ?? [];
-      const submittedMeterCount = meters.filter(
-        (meter) => submission?.readings[meter.id] !== undefined,
-      ).length;
-      const fullySubmitted = meters.length > 0 && submittedMeterCount === meters.length;
-
-      return {
-        client,
-        submitted: fullySubmitted,
-        partial: Boolean(submission) && !fullySubmitted,
-        submission,
-        meters,
-      };
-    });
-
-    let meterCount = 0;
-    let submittedMeterCount = 0;
-    for (const row of nextRows) {
-      meterCount += row.meters.length;
-      submittedMeterCount += row.meters.filter(
-        (meter) => row.submission?.readings[meter.id] !== undefined,
-      ).length;
-    }
-
-    return {
-      rows: nextRows,
-      submittedRows: nextRows.filter((row) => row.submitted),
-      pendingRows: nextRows.filter((row) => !row.submitted),
-      meterCount,
-      submittedMeterCount,
-    };
-  }, [selectedMonth, state.clients, state.meters, state.submissions]);
   const isBusy = pendingAction !== null;
+  const boardReady = summaryMonth === selectedMonth && summary !== null;
+  const submittedMeterCount = boardReady ? summary.submittedMeterCount : 0;
+  const meterCount = boardReady ? summary.meterCount : 0;
+  const clientCount = boardReady ? summary.clientCount : 0;
+  const submittedClientCount = boardReady ? summary.submittedClientCount : 0;
+
+  const loadMoreGroup = useCallback(
+    async (group: AdminSubmissionGroup) => {
+      if (loadingMoreRef.current[group]) {
+        return;
+      }
+
+      const current = group === "submitted" ? submittedGroup : pendingGroup;
+      if (current.rows.length >= current.total) {
+        return;
+      }
+
+      const setGroup = group === "submitted" ? setSubmittedGroup : setPendingGroup;
+      loadingMoreRef.current[group] = true;
+      setGroup((value) => ({ ...value, loadingMore: true }));
+
+      try {
+        const params = new URLSearchParams({
+          month: selectedMonth,
+          group,
+          offset: String(current.rows.length),
+          limit: String(ADMIN_SUBMISSION_PAGE_SIZE),
+        });
+        const response = await fetch(`/api/admin/submissions?${params.toString()}`);
+        const json = (await response.json()) as SubmissionGroupResponse;
+
+        if (!response.ok || !json.success || !json.data) {
+          setFeedback({
+            message: json.message || "Neizdevās ielādēt nākamos ierakstus.",
+            variant: "error",
+          });
+          setGroup((value) => ({ ...value, loadingMore: false }));
+          return;
+        }
+
+        const nextRows = json.data.rows;
+        setGroup((value) => {
+          const seen = new Set(value.rows.map((row) => row.client.id));
+          return {
+            rows: [...value.rows, ...nextRows.filter((row) => !seen.has(row.client.id))],
+            total: json.data?.total ?? value.total,
+            loadingMore: false,
+          };
+        });
+      } catch {
+        setFeedback({
+          message: "Neizdevās ielādēt nākamos ierakstus.",
+          variant: "error",
+        });
+        setGroup((value) => ({ ...value, loadingMore: false }));
+      } finally {
+        loadingMoreRef.current[group] = false;
+      }
+    },
+    [pendingGroup, selectedMonth, submittedGroup],
+  );
+
+  const loadMoreSubmitted = useCallback(() => {
+    void loadMoreGroup("submitted");
+  }, [loadMoreGroup]);
+  const loadMorePending = useCallback(() => {
+    void loadMoreGroup("pending");
+  }, [loadMoreGroup]);
 
   useEffect(() => {
-    if (loadedMonths.has(selectedMonth)) {
+    if (useServerBoard && selectedMonth === initialMonth) {
       return;
     }
 
     let ignore = false;
-    void reloadState(selectedMonth)
-      .then(() => {
-        if (!ignore) {
-          setLoadedMonths((current) => new Set(current).add(selectedMonth));
-        }
+    const month = selectedMonth;
+
+    void fetch(
+      `/api/admin/submissions?month=${encodeURIComponent(month)}&limit=${ADMIN_SUBMISSION_PAGE_SIZE}`,
+    )
+      .then(async (response) => {
+        const json = (await response.json()) as SubmissionBoardResponse;
+        return { response, json };
       })
-      .finally(() => {
-        if (!ignore) {
-          setLoadingMonth(null);
+      .then(({ response, json }) => {
+        if (ignore) {
+          return;
         }
+
+        if (!response.ok || !json.success || !json.data) {
+          const message = json.message || "Neizdevās ielādēt rādījumus.";
+          setBoardError(message);
+          setSummary(null);
+          setSummaryMonth(month);
+          setSubmittedGroup(EMPTY_GROUP);
+          setPendingGroup(EMPTY_GROUP);
+          setFeedback({ message, variant: "error" });
+          return;
+        }
+
+        setBoardError(null);
+        setSummary(json.data.summary);
+        setSummaryMonth(month);
+        setSubmittedGroup({
+          rows: json.data.submitted.rows,
+          total: json.data.submitted.total,
+          loadingMore: false,
+        });
+        setPendingGroup({
+          rows: json.data.pending.rows,
+          total: json.data.pending.total,
+          loadingMore: false,
+        });
+        loadingMoreRef.current = { submitted: false, pending: false };
+      })
+      .catch(() => {
+        if (ignore) {
+          return;
+        }
+        const message = "Neizdevās ielādēt rādījumus.";
+        setBoardError(message);
+        setSummary(null);
+        setSummaryMonth(month);
+        setSubmittedGroup(EMPTY_GROUP);
+        setPendingGroup(EMPTY_GROUP);
+        setFeedback({ message, variant: "error" });
       });
 
     return () => {
       ignore = true;
     };
-  }, [loadedMonths, reloadState, selectedMonth]);
-  const isLoadingSelectedMonth = loadingMonth === selectedMonth;
+  }, [initialMonth, selectedMonth, useServerBoard]);
 
   function selectMonth(month: string) {
-    if (!loadedMonths.has(month)) {
-      setLoadingMonth(month);
-    }
+    setUseServerBoard(false);
     setSelectedMonth(month);
   }
 
-  function handleDownloadCsv() {
-    const csv = buildReadingsCsv({
-      clients: state.clients,
-      meters: state.meters,
-      submissions: state.submissions,
-      month: selectedMonth,
+  async function handleDownloadCsv() {
+    await runPendingAction("csv", setPendingAction, async () => {
+      const response = await fetch(
+        `/api/admin/submissions/csv?month=${encodeURIComponent(selectedMonth)}`,
+      );
+
+      if (!response.ok) {
+        const json = (await response.json().catch(() => null)) as { message?: string } | null;
+        setFeedback({
+          message: json?.message || "Neizdevās sagatavot CSV.",
+          variant: "error",
+        });
+        return;
+      }
+
+      const csv = await response.text();
+      downloadReadingsCsv(`radijumi-${selectedMonth}.csv`, csv.replace(/^\uFEFF/, ""));
     });
-    downloadReadingsCsv(`radijumi-${selectedMonth}.csv`, csv);
   }
 
   async function handleSyncGoogleSheet() {
@@ -169,6 +314,8 @@ export function AdminSubmissionsTab() {
     });
   }
 
+  const showMonthLoading = !boardReady && summaryMonth !== selectedMonth;
+
   return (
     <>
       {feedback ? (
@@ -183,11 +330,11 @@ export function AdminSubmissionsTab() {
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Iesniegtie rādījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            {isLoadingSelectedMonth
+            {showMonthLoading
               ? `${formatMonthLabel(selectedMonth)} tiek ielādēts...`
-              : `${formatMonthLabel(selectedMonth)}, iesnieguši ${submittedRows.length} no ${rows.length} klientiem`}
+              : `${formatMonthLabel(selectedMonth)}, iesnieguši ${submittedClientCount} no ${clientCount} klientiem`}
           </p>
-          {isLoadingSelectedMonth ? null : (
+          {showMonthLoading ? null : (
             <p className="mt-1 text-sm text-zinc-500">
               iesniegti {submittedMeterCount} no {meterCount} skaitītājiem
             </p>
@@ -199,11 +346,7 @@ export function AdminSubmissionsTab() {
             variant="secondary"
             icon={<IconRefresh />}
             loading={pendingAction === "google-sheet"}
-            disabled={
-              isBusy ||
-              isLoadingSelectedMonth ||
-              rows.every((row) => !row.submission)
-            }
+            disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
             onClick={handleSyncGoogleSheet}
           >
             Atjaunot Google Sheet
@@ -211,7 +354,7 @@ export function AdminSubmissionsTab() {
           <div className="inline-flex">
             <button
               type="button"
-              disabled={isBusy || isLoadingSelectedMonth || submittedMeterCount === 0}
+              disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
               className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-l-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <IconSend />
@@ -219,8 +362,8 @@ export function AdminSubmissionsTab() {
             </button>
             <button
               type="button"
-              disabled={isBusy || isLoadingSelectedMonth || submittedMeterCount === 0}
-              onClick={handleDownloadCsv}
+              disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
+              onClick={() => void handleDownloadCsv()}
               className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-r-lg border border-l-0 border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <IconDownload />
@@ -230,7 +373,7 @@ export function AdminSubmissionsTab() {
           <button
             type="button"
             className={secondaryButtonClassName}
-            disabled={isBusy || isLoadingSelectedMonth}
+            disabled={isBusy || showMonthLoading}
             onClick={() => selectMonth(previousMonthKey)}
           >
             <IconAngleLeft />
@@ -240,7 +383,7 @@ export function AdminSubmissionsTab() {
             <button
               type="button"
               className={secondaryButtonClassName}
-              disabled={isBusy || isLoadingSelectedMonth}
+              disabled={isBusy || showMonthLoading}
               onClick={() => selectMonth(currentMonth)}
             >
               <IconHome />
@@ -250,7 +393,15 @@ export function AdminSubmissionsTab() {
         </div>
       </div>
 
-      {state.clients.length === 0 ? (
+      {boardError ? (
+        <section className={cardClassName}>
+          <p className="text-sm text-zinc-500">{boardError}</p>
+        </section>
+      ) : !boardReady && summaryMonth !== selectedMonth ? (
+        <section className={cardClassName}>
+          <p className="text-sm text-zinc-500">Ielādējam rādījumu sarakstus…</p>
+        </section>
+      ) : clientCount === 0 ? (
         <section className={cardClassName}>
           <p className="text-sm text-zinc-500">
             Nav klientu, tāpēc šeit nebūs iesniegumu. Vispirms pievienojiet klientus cilnē
@@ -262,13 +413,19 @@ export function AdminSubmissionsTab() {
           <SubmissionGroup
             title="Iesnieguši"
             emptyText="Šim mēnesim vēl nav iesniegumu."
-            rows={submittedRows}
+            rows={submittedGroup.rows}
+            total={submittedGroup.total}
+            loadingMore={submittedGroup.loadingMore}
+            onLoadMore={loadMoreSubmitted}
           />
 
           <SubmissionGroup
             title="Nav iesnieguši"
             emptyText="Visi klienti ir iesnieguši rādījumus."
-            rows={pendingRows}
+            rows={pendingGroup.rows}
+            total={pendingGroup.total}
+            loadingMore={pendingGroup.loadingMore}
+            onLoadMore={loadMorePending}
           />
         </>
       )}
@@ -277,116 +434,138 @@ export function AdminSubmissionsTab() {
   );
 }
 
-type SubmissionRow = {
-  client: {
-    id: string;
-    clientNumber: string;
-    name: string;
-    address: string;
-  };
-  submitted: boolean;
-  partial: boolean;
-  submission?: {
-    submittedAt: string;
-    readings: Record<string, number>;
-    previousReadings?: Record<string, number>;
-  };
-  meters: Array<{
-    id: string;
-    number: string;
-    type: keyof typeof METER_TYPE_LABELS;
-    previousReading: number;
-    baselineReading: number;
-  }>;
-};
-
 function SubmissionGroup({
   title,
   emptyText,
   rows,
+  total,
+  loadingMore,
+  onLoadMore,
 }: {
   title: string;
   emptyText: string;
-  rows: SubmissionRow[];
+  rows: AdminSubmissionBoardRow[];
+  total: number;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const hasMore = rows.length < total;
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasMore || loadingMore) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, onLoadMore, rows.length]);
+
   return (
     <section className={cardClassName}>
       <h3 className="text-base font-semibold text-zinc-900">{title}</h3>
-      {rows.length === 0 ? (
+      {total === 0 ? (
         <p className="mt-3 text-sm text-zinc-500">{emptyText}</p>
       ) : (
-        <div className="mt-4 overflow-x-auto">
-          <table className={tableClassName}>
-            <thead>
-              <tr className="text-left text-zinc-500">
-                <th className="px-3 py-2 font-medium">Klients</th>
-                <th className="px-3 py-2 font-medium">Adrese</th>
-                <th className="px-3 py-2 font-medium">Statuss</th>
-                <th className="px-3 py-2 font-medium">Skaitītāji</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100">
-              {rows.map((row) => (
-                <tr key={row.client.id} className="align-top text-zinc-800">
-                  <td className="px-3 py-3">
-                    {row.client.name ? (
-                      <span className="block font-medium text-zinc-900">{row.client.name}</span>
-                    ) : null}
-                    <span className={row.client.name ? "block text-zinc-500" : "font-medium"}>
-                      {row.client.clientNumber}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3">{row.client.address}</td>
-                  <td className="px-3 py-3">
-                    <span className={statusBadgeClassName(row.submitted)}>
-                      {row.submitted
-                        ? "Iesniegts"
-                        : row.partial
-                          ? "Daļēji iesniegts"
-                          : "Nav iesniegts"}
-                    </span>
-                    {row.submission ? (
-                      <p className="mt-1 text-xs text-zinc-500">
-                        {formatDateTimeDisplay(row.submission.submittedAt)}
-                      </p>
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-3">
-                    <ul className="space-y-2">
-                      {row.meters.map((meter) => {
-                        const submittedReading = row.submission?.readings[meter.id];
-                        const baselineReading =
-                          row.submission?.previousReadings?.[meter.id] ?? meter.baselineReading;
-                        const consumption =
-                          submittedReading === undefined || baselineReading === undefined
-                            ? null
-                            : calculateConsumption(baselineReading, submittedReading);
-
-                        return (
-                          <li key={meter.id} className="text-xs">
-                            <span className="font-medium text-zinc-900">
-                              {meter.number}
-                            </span>{" "}
-                            · {METER_TYPE_LABELS[meter.type]}
-                            {submittedReading !== undefined ? (
-                              <>
-                                {" "}
-                                · rādījums {formatReading(submittedReading)} · patēriņš{" "}
-                                {consumption !== null ? `${formatReading(consumption)} m³` : "— m³"}
-                              </>
-                            ) : row.partial ? (
-                              <> · nav iesniegts</>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </td>
+        <>
+          <p className="mt-1 text-sm text-zinc-500">
+            Rāda {rows.length} no {total}
+          </p>
+          <div className="mt-4 overflow-x-auto">
+            <table className={tableClassName}>
+              <thead>
+                <tr className="text-left text-zinc-500">
+                  <th className="px-3 py-2 font-medium">Klients</th>
+                  <th className="px-3 py-2 font-medium">Adrese</th>
+                  <th className="px-3 py-2 font-medium">Statuss</th>
+                  <th className="px-3 py-2 font-medium">Skaitītāji</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {rows.map((row) => (
+                  <tr key={row.client.id} className="align-top text-zinc-800">
+                    <td className="px-3 py-3">
+                      {row.client.name ? (
+                        <span className="block font-medium text-zinc-900">{row.client.name}</span>
+                      ) : null}
+                      <span className={row.client.name ? "block text-zinc-500" : "font-medium"}>
+                        {row.client.clientNumber}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3">{row.client.address}</td>
+                    <td className="px-3 py-3">
+                      <span className={statusBadgeClassName(row.submitted)}>
+                        {row.submitted
+                          ? "Iesniegts"
+                          : row.partial
+                            ? "Daļēji iesniegts"
+                            : "Nav iesniegts"}
+                      </span>
+                      {row.submission ? (
+                        <p className="mt-1 text-xs text-zinc-500">
+                          {formatDateTimeDisplay(row.submission.submittedAt)}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3">
+                      <ul className="space-y-2">
+                        {row.meters.map((meter) => {
+                          const submittedReading = row.submission?.readings[meter.id];
+                          const baselineReading =
+                            row.submission?.previousReadings?.[meter.id] ?? meter.baselineReading;
+                          const consumption =
+                            submittedReading === undefined || baselineReading === undefined
+                              ? null
+                              : calculateConsumption(baselineReading, submittedReading);
+
+                          return (
+                            <li key={meter.id} className="text-xs">
+                              <span className="font-medium text-zinc-900">
+                                {meter.number}
+                              </span>{" "}
+                              · {METER_TYPE_LABELS[meter.type]}
+                              {submittedReading !== undefined ? (
+                                <>
+                                  {" "}
+                                  · rādījums {formatReading(submittedReading)} · patēriņš{" "}
+                                  {consumption !== null ? `${formatReading(consumption)} m³` : "— m³"}
+                                </>
+                              ) : row.partial ? (
+                                <> · nav iesniegts</>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {hasMore ? (
+            <div ref={sentinelRef} className="mt-4 flex justify-center">
+              <button
+                type="button"
+                className={secondaryButtonClassName}
+                disabled={loadingMore}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? <IconSpinner /> : null}
+                {loadingMore ? "Ielādē..." : "Rādīt vairāk"}
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );

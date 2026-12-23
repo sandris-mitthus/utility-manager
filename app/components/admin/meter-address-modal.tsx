@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import { useAdminClientLookup } from "@/app/components/admin/use-admin-client-lookup";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
@@ -27,7 +28,9 @@ import type { UtilityClient, UtilityMeter } from "@/app/lib/utility/types";
 
 type MeterAddressModalProps = {
   meter: UtilityMeter;
+  initialClient?: UtilityClient | null;
   onClose: () => void;
+  onSaved?: () => void;
 };
 
 const MAX_CLIENT_HINTS = 20;
@@ -44,15 +47,18 @@ function clientMatchesQuery(client: UtilityClient, query: string): boolean {
   return haystack.includes(normalized);
 }
 
-export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
-  const { state, attachMeterToAddress } = useAdminData();
-  const clientById = useMemo(
-    () => new Map(state.clients.map((client) => [client.id, client])),
-    [state.clients],
-  );
-  const currentClient = meter.clientId ? clientById.get(meter.clientId) ?? null : null;
-
+export function MeterAddressModal({
+  meter,
+  initialClient = null,
+  onClose,
+  onSaved,
+}: MeterAddressModalProps) {
+  const { attachMeterToAddress } = useAdminData();
   const [query, setQuery] = useState("");
+  const pinnedClients = useMemo(() => [initialClient], [initialClient]);
+  const { clients, clientById, searching } = useAdminClientLookup(query, pinnedClients);
+  const currentClient = meter.clientId ? clientById.get(meter.clientId) ?? initialClient : null;
+
   const [hintsOpen, setHintsOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
     message: string;
@@ -92,7 +98,7 @@ export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
     }
 
     const matches: UtilityClient[] = [];
-    for (const client of state.clients) {
+    for (const client of clients) {
       if (clientMatchesQuery(client, query)) {
         matches.push(client);
       }
@@ -101,7 +107,7 @@ export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
       }
     }
     return matches;
-  }, [query, state.clients]);
+  }, [clients, query]);
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -133,6 +139,7 @@ export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
         return;
       }
 
+      onSaved?.();
       onClose();
     });
   }
@@ -144,6 +151,7 @@ export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
       return;
     }
 
+    onSaved?.();
     onClose();
   }
 
@@ -231,7 +239,9 @@ export function MeterAddressModal({ meter, onClose }: MeterAddressModalProps) {
                   role="listbox"
                   className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
                 >
-                  {hints.length === 0 ? (
+                  {searching && hints.length === 0 ? (
+                    <li className="px-3 py-2 text-sm text-zinc-500">Meklē klientus…</li>
+                  ) : hints.length === 0 ? (
                     <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu adrešu</li>
                   ) : (
                     hints.map((client) => (

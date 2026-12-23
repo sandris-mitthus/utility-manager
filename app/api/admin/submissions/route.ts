@@ -1,0 +1,105 @@
+import { NextRequest } from "next/server";
+import { requireAdminRead } from "@/app/lib/auth/require-admin-mutation";
+import { getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import { loadAdminSubmissionBoardView } from "@/app/lib/utility/repository";
+import {
+  ADMIN_SUBMISSION_PAGE_SIZE,
+  ADMIN_SUBMISSION_PAGE_SIZE_MAX,
+  type AdminSubmissionGroup,
+} from "@/app/lib/utility/submission-board";
+
+function parseMonth(value: string | null): string {
+  const month = value?.trim() ?? "";
+  if (/^\d{4}-\d{2}$/.test(month)) {
+    return month;
+  }
+  return getCurrentMonthKey();
+}
+
+function parseGroup(value: string | null): AdminSubmissionGroup | null | undefined {
+  if (value === null || value === "") {
+    return undefined;
+  }
+  if (value === "submitted" || value === "pending") {
+    return value;
+  }
+  return null;
+}
+
+function parseNonNegativeInt(value: string | null, fallback: number): number | null {
+  if (value === null || value === "") {
+    return fallback;
+  }
+  if (!/^\d+$/.test(value)) {
+    return null;
+  }
+  return Number(value);
+}
+
+export async function GET(request: NextRequest) {
+  const auth = await requireAdminRead(request);
+  if (!auth.ok) {
+    return auth.response;
+  }
+
+  const group = parseGroup(request.nextUrl.searchParams.get("group"));
+  const offset = parseNonNegativeInt(request.nextUrl.searchParams.get("offset"), 0);
+  const limit = parseNonNegativeInt(
+    request.nextUrl.searchParams.get("limit"),
+    ADMIN_SUBMISSION_PAGE_SIZE,
+  );
+
+  if (
+    group === null ||
+    offset === null ||
+    limit === null ||
+    offset > 100_000 ||
+    limit < 1 ||
+    limit > ADMIN_SUBMISSION_PAGE_SIZE_MAX
+  ) {
+    return Response.json(
+      { success: false, message: "Nederīgi rādījumu saraksta parametri." },
+      { status: 400 },
+    );
+  }
+
+  const month = parseMonth(request.nextUrl.searchParams.get("month"));
+
+  try {
+    const board = await loadAdminSubmissionBoardView({
+      month,
+      group: group ?? undefined,
+      offset,
+      limit,
+    });
+
+    if (group) {
+      const page = group === "submitted" ? board.submitted : board.pending;
+      return Response.json({
+        success: true,
+        data: {
+          group,
+          summary: board.summary,
+          ...page,
+        },
+      });
+    }
+
+    return Response.json({
+      success: true,
+      data: {
+        summary: board.summary,
+        submitted: board.submitted,
+        pending: board.pending,
+      },
+    });
+  } catch (error) {
+    return Response.json(
+      {
+        success: false,
+        message: error instanceof Error ? error.message : "Neizdevās ielādēt rādījumus.",
+      },
+      { status: 500 },
+    );
+  }
+}

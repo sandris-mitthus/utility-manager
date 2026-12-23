@@ -1,14 +1,9 @@
-import { Suspense } from "react";
 import { AdminPanel } from "@/app/components/admin/admin-panel";
 import { AdminLoginGate } from "@/app/components/admin/admin-login-gate";
-import { AdminDataProvider } from "@/app/components/admin-data-provider";
 import { getAdminAccess } from "@/app/lib/auth/get-admin-access";
 import { getAppSettings } from "@/app/lib/settings/repository";
 import { publicLogoUrl } from "@/app/lib/settings/types";
-import type { AdminUser } from "@/app/lib/auth/admin-types";
-import { createAdminCsrfToken } from "@/app/lib/security/admin-csrf";
 import { isSupabaseConfigured } from "@/app/lib/supabase/env";
-import { loadUtilityAdminState } from "@/app/lib/utility/repository";
 
 export default async function AdminLayout({
   children,
@@ -33,35 +28,8 @@ export default async function AdminLayout({
   return (
     <main className="page">
       <AdminPanel admin={access.admin} appName={appSettings.appName} logoUrl={logoUrl}>
-        <Suspense fallback={<AdminDataFallback />}>
-          <AdminDataBoundary admin={access.admin}>{children}</AdminDataBoundary>
-        </Suspense>
+        {children}
       </AdminPanel>
     </main>
-  );
-}
-
-async function AdminDataBoundary({
-  admin,
-  children,
-}: {
-  admin: AdminUser;
-  children: React.ReactNode;
-}) {
-  const initialState = await loadUtilityAdminState();
-  const csrfToken = createAdminCsrfToken(admin);
-
-  return (
-    <AdminDataProvider admin={admin} initialState={initialState} csrfToken={csrfToken}>
-      {children}
-    </AdminDataProvider>
-  );
-}
-
-function AdminDataFallback() {
-  return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600 shadow-sm">
-      Ielādējam datus…
-    </div>
   );
 }
