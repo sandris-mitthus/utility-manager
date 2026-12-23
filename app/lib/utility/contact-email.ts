@@ -31,7 +31,7 @@ function notificationText(input: SubmissionNotificationInput): { subject: string
   return {
     subject: `Rādījumi iesniegti — ${input.clientNumber} (${input.month})`,
     text: [
-      `Klienta kods: ${input.clientNumber}`,
+      `Klienta numurs: ${input.clientNumber}`,
       `Adrese: ${input.address}`,
       `Mēnesis: ${input.month}`,
       "",

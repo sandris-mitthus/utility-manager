@@ -216,7 +216,7 @@ export function AdminLogoField({ aside }: { aside?: ReactNode }) {
         ) : null}
       </div>
       <p className="mt-1 text-xs text-zinc-500">
-        Rādās sākumlapā virs klienta koda formas, administrācijas joslā un kā pārlūka ikona.
+        Rādās sākumlapā virs klienta numura formas, administrācijas joslā un kā pārlūka ikona.
       </p>
       {aside ? (
         <div className="mt-4 grid gap-4 sm:grid-cols-2">

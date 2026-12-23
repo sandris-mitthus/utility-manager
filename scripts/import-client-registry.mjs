@@ -191,7 +191,7 @@ if (!csvPath) {
 
 const rows = parseCsv(readFileSync(csvPath, "utf8"));
 const header = rows[0]?.map((value) => value.trim()) ?? [];
-if (!header[0]?.includes("Klienta kods")) {
+if (!header[0]?.includes("Klienta kods") && !header[0]?.includes("Klienta numurs")) {
   console.error("Unexpected CSV header", header);
   process.exit(1);
 }

@@ -3,7 +3,7 @@ import type { FaqItem } from "@/app/components/faq-accordion";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { FaqRecord, PublicContactSettings } from "@/app/lib/utility/types";
 
-export const READING_SUBMISSION_TEMPLATE = `Klienta kods: KLIENTA KODS
+export const READING_SUBMISSION_TEMPLATE = `Klienta numurs: KLIENTA NUMURS
 Aukstais ūdens: AUKSTA ŪDENS RĀDĪJUMI
 Karstais ūdens: KARSTA ŪDENS RĀDĪJUMI
 Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`;
@@ -31,13 +31,13 @@ export function buildFaqItems(settings: PublicContactSettings): FaqItem[] {
   const items: FaqItem[] = [
     {
       id: "where-client-number",
-      question: "Kur atrodams klienta kods?",
-      answer: "Klienta kods parasti ir norādīts rēķinā.",
+      question: "Kur atrodams klienta numurs?",
+      answer: "Klienta numurs parasti ir norādīts rēķinā.",
     },
     {
       id: "use-address",
       question: "Vai var meklēt pēc adreses?",
-      answer: "Nē. Ievadiet klienta kodu tā, kā tas norādīts rēķinā, piemēram, 01012A.",
+      answer: "Nē. Ievadiet klienta numuru tā, kā tas norādīts rēķinā, piemēram, 01012A.",
     },
     {
       id: "phone-call",
@@ -57,7 +57,7 @@ export function buildFaqItems(settings: PublicContactSettings): FaqItem[] {
         ? contactAnswer(
             "Sūtiet SMS uz ",
             smsNumber,
-            ". Ziņojumā norādiet klienta kodu un skaitītāju rādījumus. Zemāk ir teksts, ko varat nokopēt un aizpildīt.",
+            ". Ziņojumā norādiet klienta numuru un skaitītāju rādījumus. Zemāk ir teksts, ko varat nokopēt un aizpildīt.",
           )
         : "SMS numurs vēl nav norādīts. Sazinieties ar administratoru.",
       copyTemplate: smsNumber ? readingSubmissionTemplate : undefined,
@@ -70,7 +70,7 @@ export function buildFaqItems(settings: PublicContactSettings): FaqItem[] {
         ? contactAnswer(
             "WhatsApp ziņas sūtiet uz ",
             whatsappNumber,
-            ". Pievienojiet klienta kodu un skaitītāju rādījumus. Zemāk ir teksts, ko varat nokopēt un aizpildīt.",
+            ". Pievienojiet klienta numuru un skaitītāju rādījumus. Zemāk ir teksts, ko varat nokopēt un aizpildīt.",
           )
         : "WhatsApp numurs vēl nav norādīts. Sazinieties ar administratoru.",
       copyTemplate: whatsappNumber ? readingSubmissionTemplate : undefined,

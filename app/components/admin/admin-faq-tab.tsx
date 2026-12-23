@@ -387,7 +387,7 @@ function FaqFormModal({
                 id="faq-question"
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
-                placeholder="Kur atrodams klienta kods?"
+                placeholder="Kur atrodams klienta numurs?"
                 maxLength={300}
                 required
                 icon={<IconMessage className="size-4" />}

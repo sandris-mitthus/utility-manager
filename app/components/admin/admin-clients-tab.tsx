@@ -250,7 +250,7 @@ export function AdminClientsTab({
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Klienti</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            Pārvaldiet klienta kodus, kontaktus un piesaistītos skaitītājus
+            Pārvaldiet klienta numurus, kontaktus un piesaistītos skaitītājus
           </p>
         </div>
         <button type="button" className={primaryButtonClassName} onClick={openCreateForm}>
@@ -263,7 +263,7 @@ export function AdminClientsTab({
         <IconInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Meklēt pēc koda, vārda, adreses vai tālruņa"
+          placeholder="Meklēt pēc numura, vārda, adreses vai tālruņa"
           icon={<IconHash className="size-4" />}
           wrapperClassName="mb-4"
         />
@@ -278,7 +278,7 @@ export function AdminClientsTab({
         <table className={tableClassName}>
           <thead>
             <tr className="text-left text-zinc-500">
-              <th className="px-3 py-2 font-medium">Kods</th>
+              <th className="px-3 py-2 font-medium">Numurs</th>
               <th className="px-3 py-2 font-medium">Klients</th>
               <th className="px-3 py-2 font-medium">Kontakti</th>
               <th className="px-3 py-2 font-medium">Skaitītāji</th>

@@ -278,7 +278,7 @@ export function MeterAddressModal({
               </div>
             ) : (
               <p className="text-sm text-zinc-500">
-                Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta.
+                Ievadiet klienta numuru, vārdu vai adresi un izvēlieties no hint saraksta.
               </p>
             )}
           </div>

@@ -532,14 +532,10 @@ export function MeterReadingForm({
         />
       </div>
 
-      <dl className="mt-5 grid gap-3 rounded-lg bg-zinc-50 px-4 py-3 text-sm sm:grid-cols-2">
+      <dl className="mt-5 rounded-lg bg-zinc-50 px-4 py-3 text-sm">
         <div>
-          <dt className="text-zinc-500">Klienta kods</dt>
+          <dt className="text-zinc-500">Klienta numurs</dt>
           <dd className="font-medium text-zinc-900">{client.clientNumber}</dd>
-        </div>
-        <div>
-          <dt className="text-zinc-500">{client.name ? "Klients" : "Adrese"}</dt>
-          <dd className="font-medium text-zinc-900">{client.name || client.address}</dd>
         </div>
       </dl>
 

@@ -35,7 +35,7 @@ export type WhatsappImportBatchSummary = {
 const IMPORT_REASON_LABELS: Record<string, string> = {
   already_imported: "Jau importēts",
   parse_incomplete: "Ziņa nav pilnībā parsēta",
-  no_client_lookup: "Nav klienta koda ziņā",
+  no_client_lookup: "Nav klienta numura ziņā",
   client_not_found: "Klients nav atrasts",
   phone_mismatch: "WhatsApp numurs nesakrīt ar klienta telefonu",
   no_readings: "Nav atrasti rādījumi",

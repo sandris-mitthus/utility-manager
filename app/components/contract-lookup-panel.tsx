@@ -52,7 +52,7 @@ export function ContractLookupPanel({
     void runPendingAction("submit", setPendingAction, async () => {
       const trimmed = clientLookup.trim();
       if (!trimmed) {
-        setError("Ievadiet klienta kodu.");
+        setError("Ievadiet klienta numuru.");
         setLookupResult(null);
         return;
       }
@@ -101,7 +101,7 @@ export function ContractLookupPanel({
       <div className={cardClassName}>
         <div className="text-center">
           <h2 className="text-lg font-semibold text-zinc-900">
-            Ievadiet klienta kodu
+            Ievadiet klienta numuru
           </h2>
           {settings.readingWindowDays > 0 ? (
             <p className="mt-2 text-sm text-zinc-500">{readingWindowHint(settings.readingWindowDays)}</p>
@@ -111,7 +111,7 @@ export function ContractLookupPanel({
         <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <div>
             <label htmlFor="client-lookup" className={labelClassName}>
-              Klienta kods
+              Klienta numurs
             </label>
             <IconInput
               id="client-lookup"
@@ -159,7 +159,7 @@ export function ContractLookupPanel({
       {faqItems.length > 0 ? (
         <FaqAccordion
           items={faqItems}
-          subtitle="Atbildes par klienta kodu un rādījumu iesniegšanu."
+          subtitle="Atbildes par klienta numuru un rādījumu iesniegšanu."
         />
       ) : null}
     </div>

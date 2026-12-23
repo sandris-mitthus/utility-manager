@@ -242,7 +242,7 @@ export function AdminMetersTab({
         <IconInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Meklēt pēc numura, koda, adreses vai klienta"
+          placeholder="Meklēt pēc numura, klienta numura, adreses vai klienta"
           icon={<IconHash className="size-4" />}
           wrapperClassName="mb-4"
         />

@@ -3,7 +3,7 @@ import { roundReading } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
 
 const READINGS_CSV_HEADER = [
-  "Klienta kods",
+  "Klienta numurs",
   "Klients skaitītāju eksportā",
   "Adrese",
   "Skaitītāja tips",

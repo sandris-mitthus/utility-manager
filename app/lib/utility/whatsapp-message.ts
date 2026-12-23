@@ -2,7 +2,7 @@ import { formatReading, METER_TYPE_LABELS } from "@/app/lib/utility/helpers";
 import type { MeterType, WhatsappMode } from "@/app/lib/utility/types";
 
 export const WHATSAPP_MESSAGE_TEMPLATE = `Skaitītāju rādījumi
-Klienta kods: {client_number}
+Klienta numurs: {client_number}
 Adrese: {address}
 Mēnesis: {month}
 {readings}`;

@@ -245,7 +245,7 @@ export function ClientFormModal({ client, isExisting, onClose, onSaved }: Client
             <div className="space-y-4">
               <div>
                 <label htmlFor="client-number" className={labelClassName}>
-                  Klienta kods
+                  Klienta numurs
                 </label>
                 <IconInput
                   id="client-number"

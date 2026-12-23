@@ -411,7 +411,7 @@ export function MeterFormModal({
               </div>
             ) : (
               <p className="mt-2 text-sm text-zinc-500">
-                Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta.
+                Ievadiet klienta numuru, vārdu vai adresi un izvēlieties no hint saraksta.
               </p>
             )}
           </div>

@@ -103,42 +103,44 @@ export function AdminSettingsTab() {
           </p>
         </div>
 
-        <div>
-          <label htmlFor="settings-app-name" className={labelClassName}>
-            Sistēmas nosaukums
-          </label>
-          <IconInput
-            id="settings-app-name"
-            value={draft.appName}
-            onChange={(event) => setDraft({ ...draft, appName: event.target.value })}
-            placeholder="Utility Manager"
-            maxLength={80}
-            icon={<IconSettings className="size-4" />}
-            wrapperClassName="mt-1"
-            required
-          />
-          <p className="mt-1 text-xs text-zinc-500">
-            Rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā.
-          </p>
-        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="settings-app-name" className={labelClassName}>
+              Sistēmas nosaukums
+            </label>
+            <IconInput
+              id="settings-app-name"
+              value={draft.appName}
+              onChange={(event) => setDraft({ ...draft, appName: event.target.value })}
+              placeholder="Utility Manager"
+              maxLength={80}
+              icon={<IconSettings className="size-4" />}
+              wrapperClassName="mt-1"
+              required
+            />
+            <p className="mt-1 text-xs text-zinc-500">
+              Rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā.
+            </p>
+          </div>
 
-        <div>
-          <label htmlFor="settings-public-site-url" className={labelClassName}>
-            Publiskais domēns
-          </label>
-          <IconInput
-            id="settings-public-site-url"
-            value={draft.publicSiteUrl}
-            onChange={(event) => setDraft({ ...draft, publicSiteUrl: event.target.value })}
-            placeholder="https://skaititajilimbazusiltums.lv"
-            maxLength={300}
-            icon={<IconLink className="size-4" />}
-            wrapperClassName="mt-1"
-            required
-          />
-          <p className="mt-1 text-xs text-zinc-500">
-            E-pasta poga, klientu rādījumu saites, cron un API adrese izmanto šo domēnu.
-          </p>
+          <div>
+            <label htmlFor="settings-public-site-url" className={labelClassName}>
+              Publiskais domēns
+            </label>
+            <IconInput
+              id="settings-public-site-url"
+              value={draft.publicSiteUrl}
+              onChange={(event) => setDraft({ ...draft, publicSiteUrl: event.target.value })}
+              placeholder="https://skaititajilimbazusiltums.lv"
+              maxLength={300}
+              icon={<IconLink className="size-4" />}
+              wrapperClassName="mt-1"
+              required
+            />
+            <p className="mt-1 text-xs text-zinc-500">
+              E-pasta poga, klientu rādījumu saites, cron un API adrese izmanto šo domēnu.
+            </p>
+          </div>
         </div>
 
         <AdminLogoField
@@ -216,7 +218,7 @@ export function AdminSettingsTab() {
             }
             rows={5}
             className={`${inputClassName} mt-1 min-h-32 resize-y`}
-            placeholder={`Klienta kods: KLIENTA KODS
+            placeholder={`Klienta numurs: KLIENTA NUMURS
 Aukstais ūdens: AUKSTA ŪDENS RĀDĪJUMI
 Karstais ūdens: KARSTA ŪDENS RĀDĪJUMI
 Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`}

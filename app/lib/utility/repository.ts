@@ -1570,10 +1570,13 @@ async function buildPublicLookupResult(
   }
 
   const clientMeters = meterRows.map(mapMeter);
-  const client = mapClientRow(
-    clientRow,
-    clientMeters.map((meter) => meter.id),
-  );
+  const client = {
+    ...mapClientRow(
+      clientRow,
+      clientMeters.map((meter) => meter.id),
+    ),
+    name: "",
+  };
   const submission = submissionResult.data
     ? mapSubmission(submissionResult.data as SubmissionRow)
     : null;

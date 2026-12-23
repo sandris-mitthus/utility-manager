@@ -613,121 +613,123 @@ export function AdminDemoEmailCard() {
           </p>
         </div>
 
-        <div ref={searchRef}>
-          <label htmlFor="demo-email-client" className={labelClassName}>
-            Klients
-          </label>
-          <IconInput
-            id="demo-email-client"
-            type="text"
-            value={query}
-            autoComplete="off"
-            placeholder="piem., 01012A, vārds, adrese vai e-pasts"
-            role="combobox"
-            aria-expanded={showHints}
-            aria-controls="demo-email-client-hints"
-            disabled={isBusy}
-            onFocus={() => setHintsOpen(true)}
-            onChange={(event) => onClientQueryChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") {
-                return;
-              }
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div ref={searchRef}>
+            <label htmlFor="demo-email-client" className={labelClassName}>
+              Klients
+            </label>
+            <IconInput
+              id="demo-email-client"
+              type="text"
+              value={query}
+              autoComplete="off"
+              placeholder="piem., 01012A, vārds, adrese vai e-pasts"
+              role="combobox"
+              aria-expanded={showHints}
+              aria-controls="demo-email-client-hints"
+              disabled={isBusy}
+              onFocus={() => setHintsOpen(true)}
+              onChange={(event) => onClientQueryChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") {
+                  return;
+                }
 
-              if (isValidEmail(query)) {
-                event.preventDefault();
-                enterEmailMode(query);
-                return;
-              }
+                if (isValidEmail(query)) {
+                  event.preventDefault();
+                  enterEmailMode(query);
+                  return;
+                }
 
-              if (hints[0]) {
+                if (hints[0]) {
+                  event.preventDefault();
+                  selectClient(hints[0]);
+                }
+              }}
+              icon={<IconUsers className="size-4" />}
+              wrapperClassName="mt-1"
+            />
+            {showHints ? (
+              <ul
+                id="demo-email-client-hints"
+                role="listbox"
+                className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
+              >
+                {hints.length === 0 ? (
+                  <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu klientu</li>
+                ) : (
+                  hints.map((client) => (
+                    <li key={client.id} role="option" aria-selected={client.id === selectedClientId}>
+                      <button
+                        type="button"
+                        onClick={() => selectClient(client)}
+                        className="flex w-full items-start px-3 py-2 text-left text-sm hover:bg-zinc-50"
+                      >
+                        <span>
+                          <span className="block font-medium text-zinc-900">{client.address}</span>
+                          {client.name ? <span className="block text-zinc-500">{client.name}</span> : null}
+                          <span className="block text-zinc-500">{client.clientNumber}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            ) : null}
+          </div>
+
+          <div>
+            <label htmlFor="demo-email-to" className={labelClassName}>
+              Saņēmēja e-pasts
+            </label>
+            <IconInput
+              id="demo-email-to"
+              type="email"
+              autoComplete="off"
+              value={to}
+              disabled={isBusy}
+              onChange={(event) => onRecipientChange(event.target.value)}
+              onBlur={commitRecipientDraft}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || entryMode === "client") {
+                  return;
+                }
                 event.preventDefault();
-                selectClient(hints[0]);
-              }
-            }}
-            icon={<IconUsers className="size-4" />}
-            wrapperClassName="mt-1"
-          />
-          {showHints ? (
-            <ul
-              id="demo-email-client-hints"
-              role="listbox"
-              className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-sm"
-            >
-              {hints.length === 0 ? (
-                <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu klientu</li>
-              ) : (
-                hints.map((client) => (
-                  <li key={client.id} role="option" aria-selected={client.id === selectedClientId}>
+                commitRecipientDraft();
+              }}
+              placeholder="klients@example.com"
+              icon={<IconMail className="size-4" />}
+              wrapperClassName="mt-1"
+            />
+            {emailClients.length > 0 ? (
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {emailClients.map(({ client, recipient }) => (
+                  <li
+                    key={client.id}
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 py-1 pl-2.5 pr-1 text-sm text-emerald-950"
+                    title={`${client.address} · ${recipient}`}
+                  >
+                    <span className="truncate font-medium">{client.clientNumber}</span>
                     <button
                       type="button"
-                      onClick={() => selectClient(client)}
-                      className="flex w-full items-start px-3 py-2 text-left text-sm hover:bg-zinc-50"
+                      aria-label={`Noņemt ${client.clientNumber}`}
+                      title="Noņemt"
+                      disabled={isBusy}
+                      onClick={() => removeEmailClient(client.id)}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                     >
-                      <span>
-                        <span className="block font-medium text-zinc-900">{client.address}</span>
-                        {client.name ? <span className="block text-zinc-500">{client.name}</span> : null}
-                        <span className="block text-zinc-500">{client.clientNumber}</span>
-                      </span>
+                      <IconX className="size-3.5" />
                     </button>
                   </li>
-                ))
-              )}
-            </ul>
-          ) : null}
-        </div>
-
-        <div>
-          <label htmlFor="demo-email-to" className={labelClassName}>
-            Saņēmēja e-pasts
-          </label>
-          <IconInput
-            id="demo-email-to"
-            type="email"
-            autoComplete="off"
-            value={to}
-            disabled={isBusy}
-            onChange={(event) => onRecipientChange(event.target.value)}
-            onBlur={commitRecipientDraft}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || entryMode === "client") {
-                return;
-              }
-              event.preventDefault();
-              commitRecipientDraft();
-            }}
-            placeholder="klients@example.com"
-            icon={<IconMail className="size-4" />}
-            wrapperClassName="mt-1"
-          />
-          {emailClients.length > 0 ? (
-            <ul className="mt-2 flex flex-wrap gap-2">
-              {emailClients.map(({ client, recipient }) => (
-                <li
-                  key={client.id}
-                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 py-1 pl-2.5 pr-1 text-sm text-emerald-950"
-                  title={`${client.address} · ${recipient}`}
-                >
-                  <span className="truncate font-medium">{client.clientNumber}</span>
-                  <button
-                    type="button"
-                    aria-label={`Noņemt ${client.clientNumber}`}
-                    title="Noņemt"
-                    disabled={isBusy}
-                    onClick={() => removeEmailClient(client.id)}
-                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                  >
-                    <IconX className="size-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <p className="mt-1 text-xs text-zinc-500">
-            {entryMode === "email" || addedEmails.length > 0
-              ? "Ievadiet e-pastu, lai pievienotu tā līgumus. Lauks pēc tam iztukšojas, un varat pievienot nākamo adresi. Vēstules aiziet uz attiecīgo e-pastu."
-              : "Izvēloties klientu, lauks aizpildās ar viņa e-pastu, ja pats neesat ierakstījis citu adresi. Ja vispirms ierakstāt e-pastu, parādās visi šī e-pasta līgumi."}
-          </p>
+                ))}
+              </ul>
+            ) : null}
+            <p className="mt-1 text-xs text-zinc-500">
+              {entryMode === "email" || addedEmails.length > 0
+                ? "Ievadiet e-pastu, lai pievienotu tā līgumus. Lauks pēc tam iztukšojas, un varat pievienot nākamo adresi. Vēstules aiziet uz attiecīgo e-pastu."
+                : "Izvēloties klientu, lauks aizpildās ar viņa e-pastu, ja pats neesat ierakstījis citu adresi. Ja vispirms ierakstāt e-pastu, parādās visi šī e-pasta līgumi."}
+            </p>
+          </div>
         </div>
 
         {entryMode === "client" && selectedClient ? (
@@ -801,7 +803,7 @@ export function AdminDemoEmailCard() {
           </div>
         ) : (
           <p className="text-sm text-zinc-500">
-            Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta, vai ierakstiet
+            Ievadiet klienta numuru, vārdu vai adresi un izvēlieties no hint saraksta, vai ierakstiet
             e-pastu, lai pievienotu visus šī e-pasta līgumus.
           </p>
         )}
