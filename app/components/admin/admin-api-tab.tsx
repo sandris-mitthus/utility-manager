@@ -11,7 +11,8 @@ import { IconCopy, IconLink, IconRefresh } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
-import { VOICE_AGENT_TOOLSET } from "@/app/lib/utility/voice-agent-tools";
+import { publicSitePath } from "@/app/lib/settings/types";
+import { VOICE_AGENT_PATH, VOICE_AGENT_TOOLSET } from "@/app/lib/utility/voice-agent-tools";
 
 type Access = { key: string; enabled: boolean };
 
@@ -21,9 +22,9 @@ type FeedbackState = {
 };
 
 export function AdminApiTab() {
-  const { csrfToken } = useAdminData();
+  const { csrfToken, state } = useAdminData();
   const [access, setAccess] = useState<Access | null>(null);
-  const [endpoint, setEndpoint] = useState("");
+  const endpoint = publicSitePath(state.publicSiteUrl, VOICE_AGENT_PATH);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [pendingAction, setPendingAction] = useState<"load" | "toggle" | "rotate" | null>(null);
   const [confirmRotate, setConfirmRotate] = useState(false);
@@ -35,7 +36,7 @@ export function AdminApiTab() {
       const response = await fetch("/api/admin/voice-agent", {
         headers: adminMutationHeaders(csrfToken),
       });
-      const json = (await response.json()) as { success?: boolean; message?: string; access?: Access; endpoint?: string };
+      const json = (await response.json()) as { success?: boolean; message?: string; access?: Access };
       if (ignore) {
         return;
       }
@@ -44,7 +45,6 @@ export function AdminApiTab() {
         return;
       }
       setAccess(json.access);
-      setEndpoint(json.endpoint ?? "");
     });
     return () => {
       ignore = true;

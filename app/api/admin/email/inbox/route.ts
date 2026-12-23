@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const { messages, fetchState } = await loadInboxResponseData();
-    const cron = cronJobLink("/api/cron/fetch-emails");
+    const cron = await cronJobLink("/api/cron/fetch-emails");
 
     return Response.json({
       success: true,

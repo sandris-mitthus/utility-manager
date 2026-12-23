@@ -12,7 +12,6 @@ import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { useModalKeyboard } from "@/app/components/ui/use-modal-keyboard";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
-import { type ClientReadingEmail } from "@/app/lib/utility/client-reading-email";
 import {
   clientsMatchingEmail,
   getClientMeters,
@@ -20,6 +19,13 @@ import {
   normalizeLookup,
 } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityState } from "@/app/lib/utility/types";
+
+type ClientReadingEmail = {
+  subject: string;
+  text: string;
+  html: string;
+  replyText: string;
+};
 
 const MAX_CLIENT_HINTS = 20;
 
@@ -384,7 +390,6 @@ export function AdminDemoEmailCard() {
         body: JSON.stringify({
           clientId,
           to: recipient.trim(),
-          origin: window.location.origin,
         }),
       });
       const json = (await response.json()) as { success?: boolean; message?: string };
@@ -417,7 +422,6 @@ export function AdminDemoEmailCard() {
         headers: adminMutationHeaders(csrfToken),
         body: JSON.stringify({
           email: to.trim(),
-          origin: window.location.origin,
         }),
       });
       const json = (await response.json()) as {

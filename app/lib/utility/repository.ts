@@ -1157,6 +1157,7 @@ export async function loadUtilityAdminState(submissionsMonth = getCurrentMonthKe
     appName: appSettings.appName,
     logoVersion: appSettings.hasLogo ? appSettings.logoVersion : "",
     logoHeightPx: appSettings.logoHeightPx,
+    publicSiteUrl: appSettings.publicSiteUrl,
   };
 }
 

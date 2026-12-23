@@ -2,7 +2,12 @@ import { NextRequest } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
-import { APP_SETTINGS_CACHE_TAG, getAppSettings, updateAppName } from "@/app/lib/settings/repository";
+import {
+  APP_SETTINGS_CACHE_TAG,
+  getAppSettings,
+  updateAppName,
+  updatePublicSiteUrl,
+} from "@/app/lib/settings/repository";
 import { contactSettingsSchema } from "@/app/lib/utility/schemas";
 import { loadAdminSettings, updateContactSettings } from "@/app/lib/utility/repository";
 import { PUBLIC_CONTACT_SETTINGS_CACHE_TAG } from "@/app/lib/utility/public-settings-cache";
@@ -35,10 +40,15 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = contactSettingsSchema.parse(await request.json());
-    const { appName, ...contact } = body;
+    const { appName, publicSiteUrl, ...contact } = body;
     const hasContactUpdate = Object.values(contact).some((item) => item !== undefined);
     const settings = hasContactUpdate ? await updateContactSettings(contact) : await loadAdminSettings();
-    const savedName = appName !== undefined ? await updateAppName(appName) : (await getAppSettings()).appName;
+    const currentAppSettings = appName === undefined || publicSiteUrl === undefined ? await getAppSettings() : null;
+    const savedName = appName !== undefined ? await updateAppName(appName) : currentAppSettings?.appName ?? "";
+    const savedPublicSiteUrl =
+      publicSiteUrl !== undefined
+        ? await updatePublicSiteUrl(publicSiteUrl)
+        : currentAppSettings?.publicSiteUrl ?? "";
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
       action: "update",
@@ -48,7 +58,12 @@ export async function PATCH(request: NextRequest) {
     revalidateTag(PUBLIC_CONTACT_SETTINGS_CACHE_TAG, { expire: 0 });
     revalidateTag(APP_SETTINGS_CACHE_TAG, { expire: 0 });
     revalidatePath("/", "layout");
-    return Response.json({ success: true, data: settings, appName: savedName });
+    return Response.json({
+      success: true,
+      data: settings,
+      appName: savedName,
+      publicSiteUrl: savedPublicSiteUrl,
+    });
   } catch (error) {
     return Response.json(
       {

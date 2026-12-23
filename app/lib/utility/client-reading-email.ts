@@ -1,3 +1,4 @@
+import { getPublicSiteOrigin } from "@/app/lib/settings/repository";
 import { buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
 import { METER_TYPE_LABELS, METER_TYPE_ORDER } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityMeter } from "@/app/lib/utility/types";
@@ -16,7 +17,6 @@ const READING_PLACEHOLDER = "KLIENTA IEVADĪTAIS SKAITĪTĀJA RĀDĪJUMS";
 export type ClientReadingEmailInput = {
   client: Pick<UtilityClient, "clientNumber" | "publicToken">;
   meters: UtilityMeter[];
-  origin: string;
 };
 
 export type ClientReadingEmail = {
@@ -32,33 +32,6 @@ function withoutDiacritics(value: string): string {
 
 function isClientCodeLine(label: string): boolean {
   return /^klienta\s*(kods|numurs|nr\.?)\b/i.test(withoutDiacritics(label).trim());
-}
-
-const PUBLIC_READING_ORIGIN = "https://skaititajilimbazusiltums.lv";
-
-function isLocalHost(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1";
-}
-
-/** Klienta saite ved uz publisko lapu. Lokālais admin priekšskatījums neliek localhost adresi vēstulē. */
-function readingSiteOrigin(origin: string): string {
-  const candidates = [process.env.NEXT_PUBLIC_SITE_URL?.trim() ?? "", origin, PUBLIC_READING_ORIGIN];
-  for (const candidate of candidates) {
-    if (!candidate) {
-      continue;
-    }
-
-    try {
-      const url = new URL(candidate);
-      if (!isLocalHost(url.hostname)) {
-        return url.origin;
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return PUBLIC_READING_ORIGIN;
 }
 
 function escapeHtml(value: string): string {
@@ -248,10 +221,10 @@ function plainText(lines: string[], readingUrl: string): string {
 }
 
 /** Ievieto klienta datus saskaņotajā email-design.html, nemainot pārējo dizainu. */
-export function applyClientToEmailDesign(
+export async function applyClientToEmailDesign(
   templateHtml: string,
   input: ClientReadingEmailInput,
-): ClientReadingEmail {
+): Promise<ClientReadingEmail> {
   const clientNumber = input.client.clientNumber.trim();
   const lines = personalizeDesignLines(
     readDesignReplyLines(templateHtml),
@@ -259,7 +232,7 @@ export function applyClientToEmailDesign(
     input.meters,
   );
   const replyText = lines.join("\n");
-  const siteOrigin = readingSiteOrigin(input.origin);
+  const siteOrigin = await getPublicSiteOrigin();
   const readingUrl = input.client.publicToken.trim()
     ? buildClientReadingUrl(input.client.publicToken.trim(), siteOrigin)
     : "";

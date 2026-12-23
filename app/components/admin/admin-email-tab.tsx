@@ -18,6 +18,7 @@ import { IconInput, PasswordInput } from "@/app/components/ui/icon-input";
 import { IconCopy, IconLink, IconMail, IconRefresh, IconSave, IconTrash } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
+import { publicSitePath } from "@/app/lib/settings/types";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
 import { findClientByLookup, formatMonthLabel, formatReading } from "@/app/lib/utility/helpers";
@@ -53,8 +54,6 @@ type InboxResponse = {
     };
   };
 };
-
-const EMAIL_FETCH_CRON_URL_FALLBACK = "https://skaititajilimbazusiltums.lv/api/cron/fetch-emails";
 
 const MATCH_METHOD_LABELS = {
   meter_number: "Skaitītāja nr.",
@@ -95,8 +94,8 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<EmailInboxMessage | null>(null);
-  const [cronUrl, setCronUrl] = useState(EMAIL_FETCH_CRON_URL_FALLBACK);
   const [cronAuthorization, setCronAuthorization] = useState("");
+  const cronUrl = publicSitePath(state.publicSiteUrl, "/api/cron/fetch-emails");
   const requestedInitialLoadRef = useRef(Boolean(initialInbox));
 
   const inboxConfigured = state.settings.emailInboxConfigured;
@@ -126,9 +125,6 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
 
     setMessages(json.data.messages);
     setFetchState(json.data.fetchState);
-    if (json.data.cronUrl) {
-      setCronUrl(json.data.cronUrl);
-    }
     if (json.data.cronAuthorization) {
       setCronAuthorization(json.data.cronAuthorization);
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import { ActionButton } from "@/app/components/ui/action-button";
@@ -22,7 +22,7 @@ type FeedbackState = {
   variant: FeedbackToastVariant;
 };
 
-export function AdminLogoField() {
+export function AdminLogoField({ aside }: { aside?: ReactNode }) {
   const router = useRouter();
   const { state, csrfToken } = useAdminData();
   const [logoVersion, setLogoVersion] = useState(state.logoVersion);
@@ -118,6 +118,38 @@ export function AdminLogoField() {
     });
   }
 
+  const heightField = (
+    <div>
+      <label htmlFor="settings-logo-height" className={labelClassName}>
+        Augstums sākumlapā
+      </label>
+      <IconInput
+        id="settings-logo-height"
+        type="number"
+        min={MIN_LOGO_HEIGHT_PX}
+        max={MAX_LOGO_HEIGHT_PX}
+        step={1}
+        inputMode="numeric"
+        value={heightDraft}
+        disabled={isBusy}
+        onChange={(event) => setHeightDraft(event.target.value)}
+        onBlur={() => void saveHeight()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        icon={<IconSettings className="size-4" />}
+        suffix="px"
+        wrapperClassName="mt-1"
+      />
+      <p className="mt-1 text-xs text-zinc-500">
+        No {MIN_LOGO_HEIGHT_PX} līdz {MAX_LOGO_HEIGHT_PX} px. Augstums attiecas uz sākumlapu.
+      </p>
+    </div>
+  );
+
   return (
     <div>
       <p className={labelClassName}>Logotips</p>
@@ -183,38 +215,17 @@ export function AdminLogoField() {
           </ActionButton>
         ) : null}
       </div>
-      <div className="mt-3 max-w-xs">
-        <label htmlFor="settings-logo-height" className={labelClassName}>
-          Augstums sākumlapā
-        </label>
-        <IconInput
-          id="settings-logo-height"
-          type="number"
-          min={MIN_LOGO_HEIGHT_PX}
-          max={MAX_LOGO_HEIGHT_PX}
-          step={1}
-          inputMode="numeric"
-          value={heightDraft}
-          disabled={isBusy}
-          onChange={(event) => setHeightDraft(event.target.value)}
-          onBlur={() => void saveHeight()}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-          icon={<IconSettings className="size-4" />}
-          suffix="px"
-          wrapperClassName="mt-1"
-        />
-        <p className="mt-1 text-xs text-zinc-500">
-          No {MIN_LOGO_HEIGHT_PX} līdz {MAX_LOGO_HEIGHT_PX} px. Augstums attiecas uz sākumlapu.
-        </p>
-      </div>
       <p className="mt-1 text-xs text-zinc-500">
         Rādās sākumlapā virs klienta koda formas, administrācijas joslā un kā pārlūka ikona.
       </p>
+      {aside ? (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          {heightField}
+          {aside}
+        </div>
+      ) : (
+        <div className="mt-3 max-w-xs">{heightField}</div>
+      )}
       {feedback ? (
         <FeedbackToast
           message={feedback.message}

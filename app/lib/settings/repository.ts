@@ -4,6 +4,9 @@ import { isSupabaseAdminConfigured } from "@/app/lib/supabase/env";
 import {
   clampLogoHeightPx,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_PUBLIC_SITE_URL,
+  normalizePublicSiteUrl,
+  storedPublicSiteUrl,
   type AppSettings,
 } from "@/app/lib/settings/types";
 
@@ -17,7 +20,7 @@ async function readAppSettings(): Promise<AppSettings> {
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("app_settings")
-    .select("app_name, logo_mime, logo_height_px, updated_at")
+    .select("app_name, logo_mime, logo_height_px, public_site_url, updated_at")
     .eq("id", 1)
     .maybeSingle();
 
@@ -33,13 +36,33 @@ async function readAppSettings(): Promise<AppSettings> {
     hasLogo: logoMime.length > 0,
     logoVersion: typeof data.updated_at === "string" ? data.updated_at : "",
     logoHeightPx: clampLogoHeightPx(data.logo_height_px),
+    publicSiteUrl: storedPublicSiteUrl(data.public_site_url),
   };
 }
 
-export const getAppSettings = unstable_cache(readAppSettings, ["app-settings-logo-height"], {
+export const getAppSettings = unstable_cache(readAppSettings, ["app-settings-public-site"], {
   revalidate: 60,
   tags: [APP_SETTINGS_CACHE_TAG],
 });
+
+export async function getPublicSiteOrigin(): Promise<string> {
+  const settings = await getAppSettings();
+  return settings.publicSiteUrl || DEFAULT_PUBLIC_SITE_URL;
+}
+
+export async function updatePublicSiteUrl(value: string): Promise<string> {
+  const publicSiteUrl = normalizePublicSiteUrl(value);
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("app_settings")
+    .upsert({ id: 1, public_site_url: publicSiteUrl }, { onConflict: "id" });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return publicSiteUrl;
+}
 
 export async function updateAppName(appName: string): Promise<string> {
   const name = appName.trim().slice(0, 80);

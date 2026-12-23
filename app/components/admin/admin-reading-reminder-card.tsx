@@ -12,6 +12,7 @@ import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
+import { publicSitePath } from "@/app/lib/settings/types";
 import {
   READING_REMINDER_DEFAULT_BATCH_SIZE,
   READING_REMINDER_DEFAULT_INTERVAL_MINUTES,
@@ -48,7 +49,6 @@ type ReminderDraft = {
 };
 
 const countFormat = new Intl.NumberFormat("lv-LV");
-const CRON_URL_FALLBACK = "https://skaititajilimbazusiltums.lv/api/cron/reading-reminders";
 
 function draftFromSettings(settings: {
   readingReminderEnabled: boolean;
@@ -92,7 +92,7 @@ export function AdminReadingReminderCard() {
     draft.batchSize !== saved.batchSize ||
     draft.intervalMinutes !== saved.intervalMinutes;
   const sendCount = Math.min(saved.batchSize, status?.pendingCount ?? saved.batchSize);
-  const cronUrl = status?.cronUrl || CRON_URL_FALLBACK;
+  const cronUrl = publicSitePath(state.publicSiteUrl, "/api/cron/reading-reminders");
   const cronAuthorization = status?.cronAuthorization ?? "";
   const canSend =
     !isDirty &&

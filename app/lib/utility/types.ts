@@ -87,6 +87,7 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   readingReminderBatchSize?: number;
   readingReminderIntervalMinutes?: number;
   appName?: string;
+  publicSiteUrl?: string;
 };
 
 export type ParsedEmailReading = {
@@ -160,6 +161,7 @@ export type UtilityState = {
   appName: string;
   logoVersion: string;
   logoHeightPx: number;
+  publicSiteUrl: string;
 };
 
 export type FaqRecord = {

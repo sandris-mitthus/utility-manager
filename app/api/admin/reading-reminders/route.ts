@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const status = await loadReadingReminderStatus();
-    const cron = readingReminderCronLink();
+    const cron = await readingReminderCronLink();
     return Response.json({
       success: true,
       data: {

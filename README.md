@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.46` (see [Changelog](#changelog))
+**Current version:** `1.0.47` (see [Changelog](#changelog))
 
 ---
 
@@ -20,7 +20,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 
 - **Sākums** (`/`) — meklēšana pēc klienta koda (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ jautājumi, kontakti un kopējamais rādījumu paraugs tiek ņemti no admin
 - **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, FAQ, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot e-pastu, lai redzētu visus šī e-pasta līgumus un nosūtītu vienu vai visus; `/admin` novirza uz rādījumiem; saraksti ielādē visus ierakstus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
-- **Sistēmas nosaukums un logotips** — `app_settings.app_name` un logotips ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”)
+- **Sistēmas nosaukums, logotips un publiskais domēns** — `app_settings.app_name`, logotips un `public_site_url` ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”). Publiskais domēns ir e-pasta pogas, klientu rādījumu saišu, cron adrešu un API endpoint pamats.
 - **SectionPage** layout helper for new screens
 
 ### Rādījumu nodošana
@@ -46,7 +46,7 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 ### Data
 
 - **Supabase** (Postgres) when env is configured
-- **`app_settings`** singleton (`id = 1`) — `app_name`, rediģējams iestatījumos un izmantots zīmolam visā saskarnē
+- **`app_settings`** singleton (`id = 1`) — `app_name`, logotips un `public_site_url` (`028`); rediģējami iestatījumos. Publiskais domēns tiek izmantots e-pasta pogās, klientu saitēs, cron adresēs un API endpoint
 - **`google_sheet_months`** — mēneša `YYYY-MM` kartējums uz automātiski izveidoto Google Spreadsheet (`013`)
 - **`email_inbox_messages`**, **`email_fetch_state`** — IMAP ievākšana, parsēšana, importa statuss (`010`, `012`)
 - **`contact_settings.email_password`**, **`imap_host`**, **`reading_submission_template`** — admin IMAP/SMTP un FAQ kopējamais rādījumu teksts (`011`, `015`); ENV rezerves variants
@@ -368,6 +368,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.47
+
+- **Publiskais domēns** — Iestatījumos var norādīt vietnes adresi; e-pasta pogas, klientu saites, cron un API endpoint izmanto saglabāto domēnu
+- **Iestatījumi** — logotipa augstums un rādījumu periods ir blakus divās kolonnās
 
 ### v1.0.46
 

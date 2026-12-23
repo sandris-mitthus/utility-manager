@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
+import { getPublicSiteOrigin } from "@/app/lib/settings/repository";
+import { publicSitePath } from "@/app/lib/settings/types";
 import {
   loadVoiceAgentAccess,
   rotateVoiceAgentKey,
@@ -15,11 +17,11 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const base = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || request.nextUrl.origin).replace(/\/$/, "");
+    const origin = await getPublicSiteOrigin();
     return Response.json({
       success: true,
       access: await loadVoiceAgentAccess(),
-      endpoint: `${base}${VOICE_AGENT_PATH}`,
+      endpoint: publicSitePath(origin, VOICE_AGENT_PATH),
     });
   } catch (error) {
     return Response.json(

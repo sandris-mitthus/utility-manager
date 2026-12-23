@@ -63,7 +63,11 @@ export function AdminClientsTab() {
       return;
     }
 
-    window.open(buildClientReadingUrl(client.publicToken), "_blank", "noopener,noreferrer");
+    window.open(
+      buildClientReadingUrl(client.publicToken, state.publicSiteUrl),
+      "_blank",
+      "noopener,noreferrer",
+    );
   }
 
   async function copyClientReadingLink(client: UtilityClient) {
@@ -72,7 +76,7 @@ export function AdminClientsTab() {
     }
 
     try {
-      await navigator.clipboard.writeText(buildClientReadingUrl(client.publicToken));
+      await navigator.clipboard.writeText(buildClientReadingUrl(client.publicToken, state.publicSiteUrl));
       setFeedback({ message: "Rādījumu saite nokopēta starpliktuvē.", variant: "success" });
     } catch {
       setFeedback({ message: "Neizdevās nokopēt saiti.", variant: "error" });

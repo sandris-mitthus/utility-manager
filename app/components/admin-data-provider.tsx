@@ -33,7 +33,8 @@ type AdminDataContextValue = {
   updateSettings: (
     settings: ContactSettingsUpdate,
   ) => Promise<
-    { ok: true; data: AdminContactSettings; appName: string } | { ok: false; message: string }
+    | { ok: true; data: AdminContactSettings; appName: string; publicSiteUrl: string }
+    | { ok: false; message: string }
   >;
   sendWhatsappTestMessage: () => Promise<
     { ok: true; message: string } | { ok: false; message: string }
@@ -251,6 +252,7 @@ export function AdminDataProvider({
         readingReminderBatchSize: settings.readingReminderBatchSize,
         readingReminderIntervalMinutes: settings.readingReminderIntervalMinutes,
         appName: settings.appName,
+        publicSiteUrl: settings.publicSiteUrl,
       }),
     });
 
@@ -263,14 +265,22 @@ export function AdminDataProvider({
       success: boolean;
       data: AdminContactSettings;
       appName?: string;
+      publicSiteUrl?: string;
     };
     const appName = json.appName?.trim() || "";
+    const publicSiteUrl = json.publicSiteUrl?.trim() || "";
     setState((current) => ({
       ...current,
       settings: json.data,
       appName: appName || current.appName,
+      publicSiteUrl: publicSiteUrl || current.publicSiteUrl,
     }));
-    return { ok: true as const, data: json.data, appName: appName || "" };
+    return {
+      ok: true as const,
+      data: json.data,
+      appName: appName || "",
+      publicSiteUrl: publicSiteUrl || "",
+    };
   }, [mutationHeaders]);
 
   const sendWhatsappTestMessage = useCallback(async () => {

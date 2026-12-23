@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/app/lib/supabase/admin";
 import { writeSystemAuditLog } from "@/app/lib/security/audit-log";
 import { applyClientToEmailDesign } from "@/app/lib/utility/client-reading-email";
-import { cronJobLink, publicCronOrigin } from "@/app/lib/utility/cron-link";
+import { cronJobLink } from "@/app/lib/utility/cron-link";
 import { ResendRequestError, sendResendEmail } from "@/app/lib/utility/contact-email";
 import { getResendCredentials } from "@/app/lib/utility/integrations";
 import {
@@ -84,12 +84,8 @@ function readableReminderError(message: string): string {
   return message;
 }
 
-function reminderOrigin(): string {
-  return publicCronOrigin();
-}
-
 /** Adrese, ko cron-job.org izsauc katru minūti. Atslēga paliek galvenē, nevis saitē. */
-export function readingReminderCronLink(): { url: string; authorization: string } {
+export function readingReminderCronLink(): Promise<{ url: string; authorization: string }> {
   return cronJobLink("/api/cron/reading-reminders");
 }
 
@@ -421,12 +417,11 @@ export async function runReadingReminders(options: {
       continue;
     }
 
-    let rendered: ReturnType<typeof applyClientToEmailDesign>;
+    let rendered: Awaited<ReturnType<typeof applyClientToEmailDesign>>;
     try {
-      rendered = applyClientToEmailDesign(design, {
+      rendered = await applyClientToEmailDesign(design, {
         client: loaded.client,
         meters: loaded.meters,
-        origin: reminderOrigin(),
       });
     } catch (error) {
       pausedMessage = error instanceof Error ? error.message : "Neizdevās sagatavot e-pastu.";

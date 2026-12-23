@@ -20,7 +20,7 @@ function loadEmailDesign(): string {
   return readFileSync(path.join(process.cwd(), "email-design.html"), "utf8");
 }
 
-async function renderClientEmail(clientId: string, origin: string) {
+async function renderClientEmail(clientId: string) {
   const loaded = await loadClientForReadingEmail(clientId);
   if (!loaded) {
     return null;
@@ -28,35 +28,11 @@ async function renderClientEmail(clientId: string, origin: string) {
 
   return {
     clientNumber: loaded.client.clientNumber,
-    email: applyClientToEmailDesign(loadEmailDesign(), {
+    email: await applyClientToEmailDesign(loadEmailDesign(), {
       client: loaded.client,
       meters: loaded.meters,
-      origin,
     }),
   };
-}
-
-function readingLinkOrigin(request: NextRequest, requested: string | undefined): string {
-  const current = request.nextUrl.origin;
-  if (!requested) {
-    return current;
-  }
-
-  try {
-    const url = new URL(requested);
-    if (url.origin === current) {
-      return url.origin;
-    }
-
-    const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-    if (configured && new URL(configured).origin === url.origin) {
-      return url.origin;
-    }
-  } catch {
-    return current;
-  }
-
-  return current;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -83,7 +59,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const rendered = await renderClientEmail(clientId, request.nextUrl.origin);
+    const rendered = await renderClientEmail(clientId);
     if (!rendered) {
       return Response.json({ success: false, message: "Klients nav atrasts." }, { status: 404 });
     }
@@ -104,9 +80,8 @@ async function sendOneDemoEmail(input: {
   adminEmail: string;
   clientId: string;
   to: string;
-  origin: string;
 }): Promise<{ clientNumber: string }> {
-  const rendered = await renderClientEmail(input.clientId, input.origin);
+  const rendered = await renderClientEmail(input.clientId);
   if (!rendered) {
     throw new Error("Klients nav atrasts.");
   }
@@ -133,7 +108,6 @@ async function sendDemoEmailsForAddress(input: {
   adminEmail: string;
   email: string;
   clientIds?: string[];
-  origin: string;
 }): Promise<Response> {
   const matched = await loadClientsByEmail(input.email);
   if (matched.length === 0) {
@@ -182,7 +156,6 @@ async function sendDemoEmailsForAddress(input: {
         adminEmail: input.adminEmail,
         clientId: client.id,
         to,
-        origin: input.origin,
       });
       sent += 1;
       sentNumbers.push(result.clientNumber);
@@ -271,7 +244,6 @@ export async function POST(request: NextRequest) {
         adminEmail: auth.admin.email,
         email: batch.data.email,
         clientIds: batch.data.clientIds,
-        origin: readingLinkOrigin(request, batch.data.origin),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Neizdevās nosūtīt demo e-pastus.";
@@ -295,7 +267,6 @@ export async function POST(request: NextRequest) {
       adminEmail: auth.admin.email,
       clientId: single.data.clientId,
       to: single.data.to,
-      origin: readingLinkOrigin(request, single.data.origin),
     });
 
     return Response.json({

@@ -14,7 +14,7 @@ import {
   labelClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
-import { IconCalendar, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
+import { IconCalendar, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
 import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
@@ -38,9 +38,10 @@ async function runSettingsAction<T extends string>(
   }
 }
 
-function toDraft(settings: AdminContactSettings, appName: string) {
+function toDraft(settings: AdminContactSettings, appName: string, publicSiteUrl: string) {
   return {
     appName,
+    publicSiteUrl,
     smsNumber: settings.smsNumber,
     phoneNumber: settings.phoneNumber,
     readingSubmissionTemplate: settings.readingSubmissionTemplate,
@@ -51,7 +52,7 @@ function toDraft(settings: AdminContactSettings, appName: string) {
 export function AdminSettingsTab() {
   const router = useRouter();
   const { state, updateSettings } = useAdminData();
-  const [draft, setDraft] = useState(() => toDraft(state.settings, state.appName));
+  const [draft, setDraft] = useState(() => toDraft(state.settings, state.appName, state.publicSiteUrl));
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [pendingAction, setPendingAction] = useState<"save" | null>(null);
   const isBusy = pendingAction !== null;
@@ -65,8 +66,15 @@ export function AdminSettingsTab() {
         return;
       }
 
+      const publicSiteUrl = draft.publicSiteUrl.trim();
+      if (!publicSiteUrl) {
+        setFeedback({ message: "Ievadiet publisko domēnu.", variant: "error" });
+        return;
+      }
+
       const result = await updateSettings({
         appName,
+        publicSiteUrl,
         smsNumber: draft.smsNumber.trim(),
         phoneNumber: draft.phoneNumber.trim(),
         readingSubmissionTemplate: draft.readingSubmissionTemplate.trim(),
@@ -78,7 +86,7 @@ export function AdminSettingsTab() {
         return;
       }
 
-      setDraft(toDraft(result.data, result.appName || appName));
+      setDraft(toDraft(result.data, result.appName || appName, result.publicSiteUrl || publicSiteUrl));
       router.refresh();
       setFeedback({ message: "Iestatījumi saglabāti.", variant: "success" });
     });
@@ -90,8 +98,8 @@ export function AdminSettingsTab() {
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            Sistēmas nosaukums, rādījumu periods, tālruņi un kopējamais rādījumu teksts. Jautājumi
-            ir sadaļā FAQ. E-pasts un WhatsApp ir savās sadaļās.
+            Sistēmas nosaukums, publiskais domēns, rādījumu periods, tālruņi un kopējamais rādījumu
+            teksts. Jautājumi ir sadaļā FAQ. E-pasts un WhatsApp ir savās sadaļās.
           </p>
         </div>
 
@@ -114,35 +122,56 @@ export function AdminSettingsTab() {
           </p>
         </div>
 
-        <AdminLogoField />
-
         <div>
-          <label htmlFor="settings-reading-window" className={labelClassName}>
-            Rādījumus drīkst nodot pēdējās mēneša dienas
+          <label htmlFor="settings-public-site-url" className={labelClassName}>
+            Publiskais domēns
           </label>
           <IconInput
-            id="settings-reading-window"
-            type="number"
-            min={0}
-            max={31}
-            step={1}
-            inputMode="numeric"
-            value={draft.readingWindowDays}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              setDraft({
-                ...draft,
-                readingWindowDays: Number.isFinite(next) ? Math.min(31, Math.max(0, Math.trunc(next))) : 0,
-              });
-            }}
-            placeholder="0"
-            icon={<IconCalendar className="size-4" />}
-            wrapperClassName="mt-1 max-w-xs"
+            id="settings-public-site-url"
+            value={draft.publicSiteUrl}
+            onChange={(event) => setDraft({ ...draft, publicSiteUrl: event.target.value })}
+            placeholder="https://skaititajilimbazusiltums.lv"
+            maxLength={300}
+            icon={<IconLink className="size-4" />}
+            wrapperClassName="mt-1"
+            required
           />
           <p className="mt-1 text-xs text-zinc-500">
-            0 nozīmē visu mēnesi. Piemēram, 5 ir tikai pēdējās 5 dienas. {readingWindowHint(draft.readingWindowDays)}
+            E-pasta poga, klientu rādījumu saites, cron un API adrese izmanto šo domēnu.
           </p>
         </div>
+
+        <AdminLogoField
+          aside={
+            <div>
+              <label htmlFor="settings-reading-window" className={labelClassName}>
+                Rādījumus drīkst nodot pēdējās mēneša dienas
+              </label>
+              <IconInput
+                id="settings-reading-window"
+                type="number"
+                min={0}
+                max={31}
+                step={1}
+                inputMode="numeric"
+                value={draft.readingWindowDays}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  setDraft({
+                    ...draft,
+                    readingWindowDays: Number.isFinite(next) ? Math.min(31, Math.max(0, Math.trunc(next))) : 0,
+                  });
+                }}
+                placeholder="0"
+                icon={<IconCalendar className="size-4" />}
+                wrapperClassName="mt-1"
+              />
+              <p className="mt-1 text-xs text-zinc-500">
+                0 nozīmē visu mēnesi. Piemēram, 5 ir tikai pēdējās 5 dienas. {readingWindowHint(draft.readingWindowDays)}
+              </p>
+            </div>
+          }
+        />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
