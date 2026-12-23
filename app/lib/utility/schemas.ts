@@ -44,6 +44,12 @@ export const clientDemoEmailSchema = z.object({
   origin: z.string().trim().max(300).optional(),
 });
 
+export const clientDemoEmailBatchSchema = z.object({
+  email: z.string().trim().email().max(320),
+  clientIds: z.array(z.string().uuid()).min(1).max(30).optional(),
+  origin: z.string().trim().max(300).optional(),
+});
+
 export const utilityClientSchema = z.object({
   id: z.string().uuid(),
   clientNumber: z.string().trim().min(1).max(80),

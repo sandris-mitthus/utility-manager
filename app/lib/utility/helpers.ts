@@ -86,6 +86,28 @@ export function normalizeLookup(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+export function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isValidEmail(value: string): boolean {
+  const email = value.trim();
+  return email.length >= 5 && email.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function clientsMatchingEmail(clients: UtilityClient[], email: string): UtilityClient[] {
+  const normalized = normalizeEmail(email);
+  if (!normalized) {
+    return [];
+  }
+
+  return clients
+    .filter((client) => normalizeEmail(client.email) === normalized)
+    .sort((left, right) =>
+      left.clientNumber.localeCompare(right.clientNumber, "lv", { numeric: true }),
+    );
+}
+
 export function findClientByLookup(
   clients: UtilityClient[],
   query: string,

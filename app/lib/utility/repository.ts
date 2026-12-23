@@ -21,7 +21,12 @@ import type {
   WhatsappMode,
 } from "@/app/lib/utility/types";
 import { createLookupSubmissionToken } from "@/app/lib/security/lookup-token";
-import { getCurrentMonthKey, normalizeLookup, roundReading } from "@/app/lib/utility/helpers";
+import {
+  getCurrentMonthKey,
+  normalizeEmail,
+  normalizeLookup,
+  roundReading,
+} from "@/app/lib/utility/helpers";
 import {
   getReadingWindowStatus,
   normalizeReadingWindowDays,
@@ -832,6 +837,34 @@ export async function loadClientForReadingEmail(
     client: mapClientRow(clientResult.data as ClientRow, meters.map((meter) => meter.id)),
     meters,
   };
+}
+
+function escapeIlikeExact(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+export async function loadClientsByEmail(email: string): Promise<UtilityClient[]> {
+  requireDb();
+  const trimmed = email.trim();
+  const normalized = normalizeEmail(trimmed);
+  if (!normalized) {
+    return [];
+  }
+
+  const supabase = createAdminClient();
+  const result = await supabase
+    .from("clients")
+    .select(CLIENT_SELECT_COLUMNS)
+    .ilike("email", escapeIlikeExact(trimmed))
+    .order("client_number");
+
+  if (result.error) {
+    throw new Error(result.error.message || "Neizdevās nolasīt klientus.");
+  }
+
+  return ((result.data ?? []) as ClientRow[])
+    .map((row) => mapClientRow(row))
+    .filter((client) => normalizeEmail(client.email) === normalized);
 }
 
 export async function loadAdminSettings(): Promise<AdminContactSettings> {

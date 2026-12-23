@@ -3,6 +3,7 @@
 import { FormEvent, SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import { ActionButton } from "@/app/components/ui/action-button";
+import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import { FeedbackToast, type FeedbackToastVariant } from "@/app/components/ui/feedback-toast";
 import { cardClassName, labelClassName, modalFooterClassName } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
@@ -12,8 +13,13 @@ import { useModalKeyboard } from "@/app/components/ui/use-modal-keyboard";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { type ClientReadingEmail } from "@/app/lib/utility/client-reading-email";
-import { getClientMeters, normalizeLookup } from "@/app/lib/utility/helpers";
-import type { UtilityClient } from "@/app/lib/utility/types";
+import {
+  clientsMatchingEmail,
+  getClientMeters,
+  isValidEmail,
+  normalizeLookup,
+} from "@/app/lib/utility/helpers";
+import type { UtilityClient, UtilityState } from "@/app/lib/utility/types";
 
 const MAX_CLIENT_HINTS = 20;
 
@@ -21,6 +27,14 @@ type FeedbackState = {
   message: string;
   variant: FeedbackToastVariant;
 };
+
+type EntryMode = "client" | "email" | null;
+
+type PendingAction =
+  | { type: "preview"; clientId: string }
+  | { type: "send"; clientId: string }
+  | { type: "send-all" }
+  | null;
 
 function clientMatchesQuery(client: UtilityClient, query: string): boolean {
   const normalized = normalizeLookup(query);
@@ -34,8 +48,8 @@ function clientMatchesQuery(client: UtilityClient, query: string): boolean {
   return haystack.includes(normalized);
 }
 
-function isEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+function meterCountFor(state: Pick<UtilityState, "meters">, clientId: string): number {
+  return getClientMeters(state, clientId).length;
 }
 
 function DemoEmailPreviewModal({
@@ -195,6 +209,24 @@ function DemoEmailPreviewModal({
   );
 }
 
+function ClientSummary({
+  client,
+  meterCount,
+}: {
+  client: UtilityClient;
+  meterCount: number;
+}) {
+  return (
+    <>
+      <p className="font-medium text-emerald-950">{client.address}</p>
+      {client.name ? <p className="text-emerald-800">{client.name}</p> : null}
+      <p className="text-emerald-800">{client.clientNumber}</p>
+      <p className="text-emerald-800">Skaitītāji: {meterCount}</p>
+      {client.email ? <p className="text-emerald-800">{client.email}</p> : null}
+    </>
+  );
+}
+
 export function AdminDemoEmailCard() {
   const { state, csrfToken } = useAdminData();
   const searchRef = useRef<HTMLDivElement>(null);
@@ -202,9 +234,11 @@ export function AdminDemoEmailCard() {
   const [hintsOpen, setHintsOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [to, setTo] = useState("");
+  const [entryMode, setEntryMode] = useState<EntryMode>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [preview, setPreview] = useState<ClientReadingEmail | null>(null);
-  const [pendingAction, setPendingAction] = useState<"preview" | "send" | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [confirmSendAll, setConfirmSendAll] = useState(false);
   const isBusy = pendingAction !== null;
 
   const selectedClient = useMemo(
@@ -212,8 +246,13 @@ export function AdminDemoEmailCard() {
     [selectedClientId, state.clients],
   );
 
+  const emailClients = useMemo(
+    () => (entryMode === "email" ? clientsMatchingEmail(state.clients, to) : []),
+    [entryMode, state.clients, to],
+  );
+
   const hints = useMemo(() => {
-    if (!query.trim()) {
+    if (!query.trim() || isValidEmail(query)) {
       return [];
     }
 
@@ -244,6 +283,23 @@ export function AdminDemoEmailCard() {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [hintsOpen]);
 
+  function resetCard() {
+    setQuery("");
+    setHintsOpen(false);
+    setSelectedClientId(null);
+    setTo("");
+    setEntryMode(null);
+    setConfirmSendAll(false);
+  }
+
+  function enterEmailMode(email: string) {
+    setEntryMode("email");
+    setSelectedClientId(null);
+    setQuery("");
+    setHintsOpen(false);
+    setTo(email.trim());
+  }
+
   function selectClient(client: UtilityClient) {
     setTo((current) => {
       const previous = selectedClient?.email.trim() ?? "";
@@ -254,18 +310,42 @@ export function AdminDemoEmailCard() {
       return current;
     });
     setSelectedClientId(client.id);
+    setEntryMode("client");
     setQuery("");
     setHintsOpen(false);
   }
 
-  async function openPreview() {
-    if (!selectedClient) {
+  function onClientQueryChange(value: string) {
+    setQuery(value);
+    setHintsOpen(true);
+    if (isValidEmail(value)) {
+      enterEmailMode(value);
+    }
+  }
+
+  function onRecipientChange(value: string) {
+    setTo(value);
+    if (entryMode === "client") {
       return;
     }
 
-    await runPendingAction("preview", setPendingAction, async () => {
+    if (isValidEmail(value)) {
+      setEntryMode("email");
+      setSelectedClientId(null);
+      return;
+    }
+
+    if (entryMode === "email") {
+      setEntryMode(null);
+    }
+  }
+
+  async function openPreview(clientId: string) {
+    await runPendingAction(`preview:${clientId}`, (value) => {
+      setPendingAction(value ? { type: "preview", clientId } : null);
+    }, async () => {
       const response = await fetch(
-        `/api/admin/settings/demo-email?clientId=${encodeURIComponent(selectedClient.id)}`,
+        `/api/admin/settings/demo-email?clientId=${encodeURIComponent(clientId)}`,
         { headers: adminMutationHeaders(csrfToken) },
       );
       const json = (await response.json()) as ClientReadingEmail & {
@@ -289,19 +369,21 @@ export function AdminDemoEmailCard() {
     });
   }
 
-  async function sendDemo() {
-    if (!selectedClient || !isEmail(to)) {
-      setFeedback({ message: "Izvēlieties klientu un norādiet saņēmēja e-pastu.", variant: "error" });
+  async function sendOne(clientId: string, recipient: string) {
+    if (!isValidEmail(recipient)) {
+      setFeedback({ message: "Norādiet derīgu saņēmēja e-pastu.", variant: "error" });
       return;
     }
 
-    await runPendingAction("send", setPendingAction, async () => {
+    await runPendingAction(`send:${clientId}`, (value) => {
+      setPendingAction(value ? { type: "send", clientId } : null);
+    }, async () => {
       const response = await fetch("/api/admin/settings/demo-email", {
         method: "POST",
         headers: adminMutationHeaders(csrfToken),
         body: JSON.stringify({
-          clientId: selectedClient.id,
-          to: to.trim(),
+          clientId,
+          to: recipient.trim(),
           origin: window.location.origin,
         }),
       });
@@ -315,19 +397,58 @@ export function AdminDemoEmailCard() {
       }
 
       setFeedback({
-        message: json.message || `Demo e-pasts nosūtīts uz ${to.trim()}.`,
+        message: json.message || `Demo e-pasts nosūtīts uz ${recipient.trim()}.`,
         variant: "success",
+      });
+    });
+  }
+
+  async function sendAllForEmail() {
+    if (!isValidEmail(to) || emailClients.length === 0) {
+      setFeedback({ message: "Ievadiet e-pastu, kuram ir piesaistīti līgumi.", variant: "error" });
+      return;
+    }
+
+    await runPendingAction("send-all", (value) => {
+      setPendingAction(value ? { type: "send-all" } : null);
+    }, async () => {
+      const response = await fetch("/api/admin/settings/demo-email", {
+        method: "POST",
+        headers: adminMutationHeaders(csrfToken),
+        body: JSON.stringify({
+          email: to.trim(),
+          origin: window.location.origin,
+        }),
+      });
+      const json = (await response.json()) as {
+        success?: boolean;
+        message?: string;
+        failed?: number;
+      };
+      if (!response.ok || !json.success) {
+        setFeedback({
+          message: json.message || "Neizdevās nosūtīt demo e-pastus.",
+          variant: "error",
+        });
+        return;
+      }
+
+      setFeedback({
+        message: json.message || `Demo e-pasti nosūtīti uz ${to.trim()}.`,
+        variant: (json.failed ?? 0) > 0 ? "warning" : "success",
       });
     });
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void sendDemo();
+    if (entryMode === "client" && selectedClient) {
+      void sendOne(selectedClient.id, to);
+    }
   }
 
-  const canSend = Boolean(selectedClient) && isEmail(to);
-  const meterCount = selectedClient ? getClientMeters(state, selectedClient.id).length : 0;
+  const clientModeReady = entryMode === "client" && Boolean(selectedClient) && isValidEmail(to);
+  const showHints = hintsOpen && query.trim().length > 0 && !isValidEmail(query);
 
   return (
     <>
@@ -335,8 +456,9 @@ export function AdminDemoEmailCard() {
         <div>
           <h2 className="text-base font-semibold text-zinc-900">Demo e-pasts klientiem</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            E-pasts izmanto saskaņoto dizainu un aizpilda izvēlētā klienta numuru un viņa skaitītāju rindas.
-            Saņēmējs var būt klienta adrese vai cita, piemēram, jūsu. Sūta caur Resend.
+            E-pasts izmanto saskaņoto dizainu. Vispirms izvēlieties līgumu, vai ievadiet klienta
+            e-pastu, lai redzētu visus šī e-pasta līgumus. Katram līguma numuram aiziet sava vēstule,
+            tāpat kā atgādinājumu cron. Sūta caur Resend.
           </p>
         </div>
 
@@ -349,17 +471,25 @@ export function AdminDemoEmailCard() {
             type="text"
             value={query}
             autoComplete="off"
-            placeholder="piem., 01012A, vārds vai adrese"
+            placeholder="piem., 01012A, vārds, adrese vai e-pasts"
             role="combobox"
-            aria-expanded={hintsOpen && query.trim().length > 0}
+            aria-expanded={showHints}
             aria-controls="demo-email-client-hints"
+            disabled={isBusy}
             onFocus={() => setHintsOpen(true)}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setHintsOpen(true);
-            }}
+            onChange={(event) => onClientQueryChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && hints[0]) {
+              if (event.key !== "Enter") {
+                return;
+              }
+
+              if (isValidEmail(query)) {
+                event.preventDefault();
+                enterEmailMode(query);
+                return;
+              }
+
+              if (hints[0]) {
                 event.preventDefault();
                 selectClient(hints[0]);
               }
@@ -367,7 +497,7 @@ export function AdminDemoEmailCard() {
             icon={<IconUsers className="size-4" />}
             wrapperClassName="mt-1"
           />
-          {hintsOpen && query.trim() ? (
+          {showHints ? (
             <ul
               id="demo-email-client-hints"
               role="listbox"
@@ -396,21 +526,6 @@ export function AdminDemoEmailCard() {
           ) : null}
         </div>
 
-        {selectedClient ? (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm">
-            <p className="text-emerald-800">Izvēlētais klients</p>
-            <p className="font-medium text-emerald-950">{selectedClient.address}</p>
-            {selectedClient.name ? <p className="text-emerald-800">{selectedClient.name}</p> : null}
-            <p className="text-emerald-800">{selectedClient.clientNumber}</p>
-            <p className="text-emerald-800">Skaitītāji: {meterCount}</p>
-            {selectedClient.email ? <p className="text-emerald-800">{selectedClient.email}</p> : null}
-          </div>
-        ) : (
-          <p className="text-sm text-zinc-500">
-            Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta.
-          </p>
-        )}
-
         <div>
           <label htmlFor="demo-email-to" className={labelClassName}>
             Saņēmēja e-pasts
@@ -420,40 +535,159 @@ export function AdminDemoEmailCard() {
             type="email"
             autoComplete="off"
             value={to}
-            onChange={(event) => setTo(event.target.value)}
+            disabled={isBusy}
+            onChange={(event) => onRecipientChange(event.target.value)}
             placeholder="klients@example.com"
             icon={<IconMail className="size-4" />}
             wrapperClassName="mt-1"
           />
           <p className="mt-1 text-xs text-zinc-500">
-            Izvēloties klientu, lauks aizpildās ar viņa e-pastu, ja pats neesat ierakstījis citu adresi.
+            {entryMode === "email"
+              ? "Līgumi tiek meklēti pēc šī e-pasta, un vēstules aiziet uz šo pašu adresi."
+              : "Izvēloties klientu, lauks aizpildās ar viņa e-pastu, ja pats neesat ierakstījis citu adresi. Ja vispirms ierakstāt e-pastu, parādās visi šī e-pasta līgumi."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ActionButton
-            type="button"
-            variant="secondary"
-            icon={<IconEye />}
-            disabled={!selectedClient || isBusy}
-            loading={pendingAction === "preview"}
-            onClick={() => void openPreview()}
-          >
-            Apskatīt dizainu
-          </ActionButton>
-          <ActionButton
-            type="submit"
-            variant="primary"
-            icon={<IconSend />}
-            loading={pendingAction === "send"}
-            disabled={!canSend || isBusy}
-          >
-            Nosūtīt demo
-          </ActionButton>
-        </div>
+        {entryMode === "client" && selectedClient ? (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-emerald-800">Izvēlētais klients</p>
+                <ClientSummary
+                  client={selectedClient}
+                  meterCount={meterCountFor(state, selectedClient.id)}
+                />
+              </div>
+              <TooltipIconButton
+                tooltip="Noņemt izvēli"
+                icon={<IconX className="size-4" />}
+                variant="none"
+                disabled={isBusy}
+                onClick={resetCard}
+              />
+            </div>
+          </div>
+        ) : entryMode === "email" && isValidEmail(to) ? (
+          <div className="space-y-2">
+            <p className="text-sm text-zinc-600">
+              {emailClients.length === 0
+                ? "Šim e-pastam nav piesaistītu līgumu."
+                : emailClients.length === 1
+                  ? "Šim e-pastam ir 1 līgums."
+                  : `Šim e-pastam ir ${emailClients.length} līgumi. Katrs saņem savu vēstuli.`}
+            </p>
+            {emailClients.map((client) => {
+              const previewLoading =
+                pendingAction?.type === "preview" && pendingAction.clientId === client.id;
+              const sendLoading = pendingAction?.type === "send" && pendingAction.clientId === client.id;
+              return (
+                <div
+                  key={client.id}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm"
+                >
+                  <ClientSummary client={client} meterCount={meterCountFor(state, client.id)} />
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                    <ActionButton
+                      type="button"
+                      variant="secondary"
+                      icon={<IconEye />}
+                      disabled={isBusy}
+                      loading={previewLoading}
+                      onClick={() => void openPreview(client.id)}
+                    >
+                      Apskatīt dizainu
+                    </ActionButton>
+                    <ActionButton
+                      type="button"
+                      variant="primary"
+                      icon={<IconSend />}
+                      disabled={isBusy}
+                      loading={sendLoading}
+                      onClick={() => void sendOne(client.id, to)}
+                    >
+                      Nosūtīt
+                    </ActionButton>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-zinc-500">
+            Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta, vai ierakstiet
+            e-pastu, lai redzētu visus šī e-pasta līgumus.
+          </p>
+        )}
+
+        {entryMode === "client" ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ActionButton
+              type="button"
+              variant="secondary"
+              icon={<IconEye />}
+              disabled={!selectedClient || isBusy}
+              loading={pendingAction?.type === "preview"}
+              onClick={() => selectedClient && void openPreview(selectedClient.id)}
+            >
+              Apskatīt dizainu
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              variant="primary"
+              icon={<IconSend />}
+              loading={pendingAction?.type === "send"}
+              disabled={!clientModeReady || isBusy}
+            >
+              Nosūtīt demo
+            </ActionButton>
+          </div>
+        ) : null}
+
+        {entryMode === "email" && emailClients.length > 1 ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ActionButton
+              type="button"
+              variant="primary"
+              icon={<IconSend />}
+              loading={pendingAction?.type === "send-all"}
+              disabled={isBusy}
+              onClick={() => setConfirmSendAll(true)}
+            >
+              Nosūtīt visus
+            </ActionButton>
+          </div>
+        ) : null}
+
+        {entryMode ? (
+          <div className="flex justify-end">
+            <ActionButton
+              type="button"
+              variant="secondary"
+              icon={<IconX />}
+              disabled={isBusy}
+              onClick={resetCard}
+            >
+              Notīrīt
+            </ActionButton>
+          </div>
+        ) : null}
       </form>
 
       {preview ? <DemoEmailPreviewModal preview={preview} onClose={() => setPreview(null)} /> : null}
+
+      {confirmSendAll ? (
+        <ConfirmCloseDialog
+          title="Nosūtīt visus e-pastus?"
+          message={`Nosūtīt ${emailClients.length} vēstules uz ${to.trim()}? Katrs līguma numurs saņem savu e-pastu, tāpat kā atgādinājumu cron.`}
+          confirmLabel="Nosūtīt"
+          cancelLabel="Atcelt"
+          onCancel={() => setConfirmSendAll(false)}
+          onConfirm={async () => {
+            await sendAllForEmail();
+            setConfirmSendAll(false);
+          }}
+        />
+      ) : null}
 
       {feedback ? (
         <FeedbackToast
