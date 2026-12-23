@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.51` (see [Changelog](#changelog))
+**Current version:** `1.0.52` (see [Changelog](#changelog))
 
 ---
 
@@ -19,7 +19,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 ### Starter UI
 
 - **Sākums** (`/`) — meklēšana pēc klienta numura (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ jautājumi, kontakti un kopējamais rādījumu paraugs tiek ņemti no admin; rādījumu formā redzams tikai klienta numurs, bez vārda
-- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, FAQ, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
+- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, FAQ, e-pasts, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu sarakstā un CSV ir kolonna **Avots** (`web` vai `epasts`); rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
 - **Sistēmas nosaukums, logotips un publiskais domēns** — `app_settings.app_name`, logotips un `public_site_url` ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”). Publiskais domēns ir e-pasta pogas, klientu rādījumu saišu, cron adrešu un API endpoint pamats.
 - **SectionPage** layout helper for new screens
 
@@ -54,6 +54,7 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 - **`meters.baseline_reading`** — skaitītāja rādījums uz skaitītāja; netiek pārrakstīts pēc iesniegšanas (`009`); patēriņš adminā
 - **`contact_settings`**, **`clients`** (`public_token` unikālai rādījumu saitei, `017`), **`meters`** — admin CRUD (migrācijas `005`, `006` sākuma dati)
 - **Klientu reģistrs** (`019`, `020`) — klienta vārds, e-pasts, tālruņi, skaitītāja tipa kods, derīguma termiņš, objekta adrese un apkure; rādījumi glabājas ar 3 zīmēm aiz komata
+- **`readings_submissions.sources`** (`032`) — katram skaitītājam saglabā avotu (`web`, `email`, `whatsapp`, `phone`); CSV un `/admin/submissions` rāda `web` vai `epasts`
 - **`contact_settings.reading_window_days`** (`021`) — `0` nozīmē visu mēnesi, citādi rādījumus drīkst nodot tikai pēdējās tik dienas (Eiropas/Rīgas laiks)
 - **`site_integrations`** (`022`, `023`) — Resend: sūtītāja e-pasts, API atslēga un Reply-To; atslēga paliek serverī. Ieslēgta integrācija sūta rādījumu paziņojuma e-pastu; citādi paliek SMTP. Telefona aģenta piekļuves atslēga (`voice_agent`) paliek serverī; `GET/POST /api/agent` atrod klientu un saglabā rādījumu
 - **`admin_users`** — administratoru e-pasta whitelist (`002`–`004`)
@@ -365,6 +366,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.52
+
+- **Avots** — CSV un `/admin/submissions` rāda, vai rādījums nācis no `web` vai `epasts`
+- **Migrācija `032`** — `readings_submissions.sources` saglabā avotu katram skaitītājam
 
 ### v1.0.51
 

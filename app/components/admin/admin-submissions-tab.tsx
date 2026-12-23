@@ -35,6 +35,10 @@ import {
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
 import { downloadReadingsCsv } from "@/app/lib/utility/readings-csv";
 import {
+  readingSourceLabel,
+  submissionSourceSummary,
+} from "@/app/lib/utility/reading-source";
+import {
   ADMIN_SUBMISSION_PAGE_SIZE,
   type AdminSubmissionBoardRow,
   type AdminSubmissionBoardSummary,
@@ -487,6 +491,7 @@ function SubmissionGroup({
                   <th className="px-3 py-2 font-medium">Klients</th>
                   <th className="px-3 py-2 font-medium">Adrese</th>
                   <th className="px-3 py-2 font-medium">Statuss</th>
+                  <th className="px-3 py-2 font-medium">Avots</th>
                   <th className="px-3 py-2 font-medium">Skaitītāji</th>
                 </tr>
               </thead>
@@ -517,6 +522,16 @@ function SubmissionGroup({
                       ) : null}
                     </td>
                     <td className="px-3 py-3">
+                      {row.submission
+                        ? submissionSourceSummary(
+                            row.submission.sources,
+                            row.meters
+                              .filter((meter) => row.submission?.readings[meter.id] !== undefined)
+                              .map((meter) => meter.id),
+                          ) || "—"
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-3">
                       <ul className="space-y-2">
                         {row.meters.map((meter) => {
                           const submittedReading = row.submission?.readings[meter.id];
@@ -538,6 +553,9 @@ function SubmissionGroup({
                                   {" "}
                                   · rādījums {formatReading(submittedReading)} · patēriņš{" "}
                                   {consumption !== null ? `${formatReading(consumption)} m³` : "— m³"}
+                                  {readingSourceLabel(row.submission?.sources?.[meter.id])
+                                    ? ` · ${readingSourceLabel(row.submission?.sources?.[meter.id])}`
+                                    : ""}
                                 </>
                               ) : row.partial ? (
                                 <> · nav iesniegts</>

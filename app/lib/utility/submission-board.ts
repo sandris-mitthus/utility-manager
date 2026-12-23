@@ -1,3 +1,4 @@
+import type { ReadingSource } from "@/app/lib/utility/reading-source";
 import type { MeterType, UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
 
 export const ADMIN_SUBMISSION_PAGE_SIZE = 40;
@@ -26,6 +27,7 @@ export type AdminSubmissionBoardRow = {
     submittedAt: string;
     readings: Record<string, number>;
     previousReadings?: Record<string, number>;
+    sources?: Record<string, ReadingSource>;
   };
   meters: AdminSubmissionBoardMeter[];
 };
@@ -105,6 +107,7 @@ export function buildAdminSubmissionBoard(
             submittedAt: submission.submittedAt,
             readings: submission.readings,
             previousReadings: submission.previousReadings,
+            sources: submission.sources,
           }
         : undefined,
       meters: clientMeters.map((meter) => ({

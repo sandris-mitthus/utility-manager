@@ -30,6 +30,10 @@ import {
 } from "@/app/lib/utility/helpers";
 import { buildReadingsCsv } from "@/app/lib/utility/readings-csv";
 import {
+  parseReadingSources,
+  type ReadingSource,
+} from "@/app/lib/utility/reading-source";
+import {
   ADMIN_CLIENT_PAGE_SIZE_MAX,
   type AdminClientListPage,
 } from "@/app/lib/utility/client-list";
@@ -149,7 +153,10 @@ type SubmissionRow = {
   month: string;
   submitted_at: string;
   readings: Record<string, number> | string;
+  sources?: Record<string, string> | string | null;
 };
+
+const SUBMISSION_SELECT_COLUMNS = "client_id, month, submitted_at, readings, sources";
 
 export type GoogleSheetMonthSyncSummary = {
   syncedCount: number;
@@ -526,6 +533,16 @@ function mapSubmission(row: SubmissionRow): UtilitySubmission {
       ? (JSON.parse(row.readings) as StoredSubmissionReadings)
       : row.readings;
 
+  let parsedSources: unknown = row.sources;
+  if (typeof row.sources === "string") {
+    try {
+      parsedSources = JSON.parse(row.sources);
+    } catch {
+      parsedSources = {};
+    }
+  }
+  const sources = parseReadingSources(parsedSources);
+
   if (isWrappedSubmissionReadings(raw)) {
     return {
       clientId: row.client_id,
@@ -533,6 +550,7 @@ function mapSubmission(row: SubmissionRow): UtilitySubmission {
       submittedAt: row.submitted_at,
       readings: raw.values,
       previousReadings: raw.previous,
+      sources,
     };
   }
 
@@ -541,7 +559,20 @@ function mapSubmission(row: SubmissionRow): UtilitySubmission {
     month: row.month,
     submittedAt: row.submitted_at,
     readings: raw as Record<string, number>,
+    sources,
   };
+}
+
+function sourcesForReadings(
+  readings: Record<string, number>,
+  source: ReadingSource,
+  existing: Record<string, ReadingSource> = {},
+): Record<string, ReadingSource> {
+  const next = { ...existing };
+  for (const meterId of Object.keys(readings)) {
+    next[meterId] = source;
+  }
+  return next;
 }
 
 async function syncReadingsSubmissionToGoogleSheet(
@@ -817,7 +848,7 @@ async function loadSubmissionRows(
 ): Promise<SubmissionRow[]> {
   const firstPageResult = await supabase
     .from("readings_submissions")
-    .select("client_id, month, submitted_at, readings")
+    .select(SUBMISSION_SELECT_COLUMNS)
     .eq("month", submissionsMonth)
     .order("submitted_at", { ascending: false })
     .order("client_id")
@@ -836,7 +867,7 @@ async function loadSubmissionRows(
   const rest = await loadAllPages(Math.max(0, total - ADMIN_DATA_PAGE_SIZE), async (from, to) => {
     const submissionsResult = await supabase
       .from("readings_submissions")
-      .select("client_id, month, submitted_at, readings")
+      .select(SUBMISSION_SELECT_COLUMNS)
       .eq("month", submissionsMonth)
       .order("submitted_at", { ascending: false })
       .order("client_id")
@@ -1559,7 +1590,7 @@ async function buildPublicLookupResult(
     ),
     supabase
       .from("readings_submissions")
-      .select("client_id, month, submitted_at, readings")
+      .select(SUBMISSION_SELECT_COLUMNS)
       .eq("client_id", clientRow.id)
       .eq("month", month)
       .maybeSingle(),
@@ -1674,7 +1705,7 @@ export async function validatePublicSubmissionInDb(
     ),
     supabase
       .from("readings_submissions")
-      .select("client_id, month, submitted_at, readings")
+      .select(SUBMISSION_SELECT_COLUMNS)
       .eq("client_id", clientId)
       .eq("month", month)
       .maybeSingle(),
@@ -2001,13 +2032,14 @@ export async function submitReadingsInDb(
     meters: UtilityMeter[];
   },
   requireGoogleSheetSync = false,
+  source: ReadingSource = "web",
 ): Promise<void> {
   const supabase = createAdminClient();
   const submittedAt = new Date().toISOString();
 
   const { data: existing, error: existingError } = await supabase
     .from("readings_submissions")
-    .select("id, readings, submitted_at")
+    .select("id, readings, submitted_at, sources")
     .eq("client_id", clientId)
     .eq("month", month)
     .maybeSingle();
@@ -2056,6 +2088,11 @@ export async function submitReadingsInDb(
           values: mergedValues,
           previous: mergedPrevious,
         },
+        sources: sourcesForReadings(
+          appliedReadings,
+          source,
+          parseReadingSources(existing.sources),
+        ),
         submitted_at: submittedAt,
       })
       .eq("id", existing.id);
@@ -2076,6 +2113,7 @@ export async function submitReadingsInDb(
         values: appliedReadings,
         previous: sheetPreviousReadings,
       },
+      sources: sourcesForReadings(appliedReadings, source),
     });
 
     if (insertError) {
@@ -2112,6 +2150,7 @@ export async function submitReadingsInDb(
             .from("readings_submissions")
             .update({
               readings: existing.readings,
+              sources: existing.sources ?? {},
               submitted_at: existing.submitted_at,
             })
             .eq("id", existing.id);
@@ -2135,6 +2174,7 @@ export async function upsertEmailReadingsInDb(
   month: string,
   readings: Record<string, number>,
   previousReadings: Record<string, number>,
+  source: ReadingSource = "email",
 ): Promise<"created" | "merged"> {
   const supabase = createAdminClient();
   const submittedAt = new Date().toISOString();
@@ -2143,7 +2183,7 @@ export async function upsertEmailReadingsInDb(
 
   const { data: existing, error: existingError } = await supabase
     .from("readings_submissions")
-    .select("id, readings")
+    .select("id, readings, sources")
     .eq("client_id", clientId)
     .eq("month", month)
     .maybeSingle();
@@ -2172,6 +2212,7 @@ export async function upsertEmailReadingsInDb(
           values: mergedValues,
           previous: mergedPrevious,
         },
+        sources: sourcesForReadings(readings, source, parseReadingSources(existing.sources)),
         submitted_at: submittedAt,
       })
       .eq("id", existing.id);
@@ -2188,6 +2229,7 @@ export async function upsertEmailReadingsInDb(
         values: readings,
         previous: previousReadings,
       },
+      sources: sourcesForReadings(readings, source),
     });
 
     if (insertError) {

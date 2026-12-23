@@ -1,5 +1,6 @@
 import { isoToDisplayDate } from "@/app/lib/format-date";
 import { roundReading } from "@/app/lib/utility/helpers";
+import { readingSourceLabel } from "@/app/lib/utility/reading-source";
 import type { UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
 
 const READINGS_CSV_HEADER = [
@@ -17,6 +18,7 @@ const READINGS_CSV_HEADER = [
   "Rādījuma reģistrācijas datums",
   "Rādījuma perioda beigu datums",
   "Rādījuma ieraksta Nr.",
+  "Avots",
 ] as const;
 
 function csvField(value: string): string {
@@ -62,7 +64,8 @@ export function buildReadingsCsv(input: {
         return [];
       }
 
-      const submitted = submissionByClientId.get(client.id)?.readings[meter.id];
+      const submission = submissionByClientId.get(client.id);
+      const submitted = submission?.readings[meter.id];
       if (submitted === undefined) {
         return [];
       }
@@ -83,6 +86,7 @@ export function buildReadingsCsv(input: {
           csvDate(meter.readingRegisteredOn),
           csvDate(meter.readingPeriodEnd),
           meter.readingRecordNumber,
+          readingSourceLabel(submission?.sources?.[meter.id]),
         ],
       ];
     })

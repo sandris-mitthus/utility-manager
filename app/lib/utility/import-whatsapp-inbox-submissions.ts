@@ -155,6 +155,7 @@ export async function importWhatsappInboxMessageToSubmissions(
       readiness.month,
       readiness.readings,
       readiness.previousReadings,
+      "whatsapp",
     );
 
     await markWhatsappInboxSubmissionImported(message.id, {

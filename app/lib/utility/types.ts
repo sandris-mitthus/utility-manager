@@ -1,3 +1,5 @@
+import type { ReadingSource } from "@/app/lib/utility/reading-source";
+
 export type MeterType = "hot_water" | "cold_water" | "sewage" | "heating";
 
 export type UtilityMeter = {
@@ -41,6 +43,7 @@ export type UtilitySubmission = {
   submittedAt: string;
   readings: Record<string, number>;
   previousReadings?: Record<string, number>;
+  sources?: Record<string, ReadingSource>;
 };
 
 /** `off` — kanāls izslēgts, `link` — wa.me saite, `api` — WhatsApp Business Cloud API. */
