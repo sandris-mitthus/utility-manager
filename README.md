@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.44` (see [Changelog](#changelog))
+**Current version:** `1.0.45` (see [Changelog](#changelog))
 
 ---
 
@@ -368,6 +368,10 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.45
+
+- **Drošības atjauninājumi** — produkcijas `npm audit` vairs nebloķē `domutils`, `htmlparser2`, `qs` un `baseline-browser-mapping`; e-pasta HTML parsēšana paliek ar `mailparser` 3.14.5
 
 ### v1.0.44
 
