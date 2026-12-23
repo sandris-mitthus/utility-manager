@@ -34,7 +34,7 @@ function isClientCodeLine(label: string): boolean {
   return /^klienta\s*(kods|numurs|nr\.?)\b/i.test(withoutDiacritics(label).trim());
 }
 
-const PUBLIC_READING_ORIGIN = "https://www.uupis.com";
+const PUBLIC_READING_ORIGIN = "https://skaititajilimbazusiltums.lv";
 
 function isLocalHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1";

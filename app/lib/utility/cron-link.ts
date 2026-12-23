@@ -1,4 +1,4 @@
-const PUBLIC_CRON_ORIGIN = "https://www.uupis.com";
+const PUBLIC_CRON_ORIGIN = "https://skaititajilimbazusiltums.lv";
 
 export function publicCronOrigin(): string {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim() ?? "";

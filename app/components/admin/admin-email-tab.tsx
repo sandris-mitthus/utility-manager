@@ -54,7 +54,7 @@ type InboxResponse = {
   };
 };
 
-const EMAIL_FETCH_CRON_URL_FALLBACK = "https://www.uupis.com/api/cron/fetch-emails";
+const EMAIL_FETCH_CRON_URL_FALLBACK = "https://skaititajilimbazusiltums.lv/api/cron/fetch-emails";
 
 const MATCH_METHOD_LABELS = {
   meter_number: "Skaitītāja nr.",

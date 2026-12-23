@@ -48,7 +48,7 @@ type ReminderDraft = {
 };
 
 const countFormat = new Intl.NumberFormat("lv-LV");
-const CRON_URL_FALLBACK = "https://www.uupis.com/api/cron/reading-reminders";
+const CRON_URL_FALLBACK = "https://skaititajilimbazusiltums.lv/api/cron/reading-reminders";
 
 function draftFromSettings(settings: {
   readingReminderEnabled: boolean;
