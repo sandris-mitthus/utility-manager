@@ -45,7 +45,7 @@ export const LIMBAZI_EMAIL_SAMPLES: Array<{ subject: string; body: string; note:
   },
   {
     subject: "",
-    body: "Klienta numurs: 1234\nAukstais ūdens: 125\nKanalizācija: 125",
+    body: "Klienta numurs: 1234\nKlienta adrese: Pasta 9 - 7\nAukstais ūdens: 125\nKanalizācija: 125",
     note: "Rindiņas ar kolu",
   },
   {

@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.50` (see [Changelog](#changelog))
+**Current version:** `1.0.51` (see [Changelog](#changelog))
 
 ---
 
@@ -26,10 +26,10 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 ### Rādījumu nodošana
 
 1. **Web** — klients ievada klienta numuru vai atver personīgo saiti `/r/{public_token}`, aizpilda formu (`POST /api/public/submissions`). Rādījums var būt ar 3 zīmēm aiz komata. Jau iesniegtu skaitītāju šajā mēnesī vairs nevar labot, bet pārējos var nodot vēlāk. Ja adminā norādītas pēdējās X mēneša dienas, ārpus šī perioda iesniegšana ir slēgta.
-2. **E-pasts** — cron-job.org ik pēc 15 minūtēm izsauc `GET /api/cron/fetch-emails`, ievāc nelasītos e-pastus (IMAP), parsē tekstu (Limbažu formāti), piesaista skaitītājiem un **automātiski pievieno** sadaļai „Rādījumi” (`readings_submissions`). Adrese un Authorization galvene ir admin **E-pasts** blokā „E-pasta rādījumi”. Konta adrese, parole un IMAP serveris ir tajā pašā sadaļā. Abi veidi dalās vienu mēneša ierakstu — pēc importa web forma rāda „jau iesniegti” līdz nākamajam kalendārajam mēnesim.
+2. **E-pasts** — cron-job.org ik pēc 15 minūtēm izsauc `GET /api/cron/fetch-emails`, ievāc nelasītos e-pastus (IMAP), parsē tekstu (Limbažu formāti), piesaista skaitītājiem un **automātiski pievieno** sadaļai „Rādījumi” (`readings_submissions`). Atbildes rinda `Klienta adrese:` palīdz atpazīt objektu un netiek uzskatīta par rādījumu. Adrese un Authorization galvene ir admin **E-pasts** blokā „E-pasta rādījumi”. Konta adrese, parole un IMAP serveris ir tajā pašā sadaļā. Abi veidi dalās vienu mēneša ierakstu — pēc importa web forma rāda „jau iesniegti” līdz nākamajam kalendārajam mēnesim.
 3. **Telefona aģents** — AI Receptionist aģents zvanā pajautā klienta numuru, atrod klientu un pa vienam pieņem skaitītāju rādījumus (`GET`/`POST /api/agent`, Bearer atslēga). Rādījumi iziet tās pašas pārbaudes kā web formā, un pēc tiem aiziet tie paši paziņojumi. Adrese, atslēga, ieslēgšana un jaunas atslēgas ģenerēšana ir sadaļā `/admin/api`.
 4. **Google Sheets** — ja serverī ir Google OAuth ENV (ieteicams) vai service account fallback, katram mēnesim automātiski tiek izveidots savs Spreadsheet fails; katram klientam ir viena rinda, un e-pasta apvienošana atjaunina esošo klienta rindu.
-5. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
+5. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Atbildes tekstā ir klienta numurs, adrese un skaitītāji; ja līgumam ir vairākas adreses, skaitītāji ir grupēti pa adresēm. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
 
 ### WhatsApp Business (rezerves kanāls)
 
@@ -365,6 +365,11 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.51
+
+- **Atgādinājumu e-pasts** — atbildes tekstā ir klienta adrese, lai klients var pārbaudīt objektu
+- **Vairākas adreses** — skaitītāji ir grupēti, un katrai adresei ir sava `Klienta adrese:` rinda
 
 ### v1.0.50
 

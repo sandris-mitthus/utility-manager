@@ -198,6 +198,10 @@ function extractColonStructuredData(text: string): {
       continue;
     }
 
+    if (/^(?:klienta\s*)?adrese\b/.test(normalizedLabel)) {
+      continue;
+    }
+
     const identity = rawLabel.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
     const labelSource = identity?.[1]?.trim() || rawLabel;
     const meterNumber = identity?.[2]
@@ -240,6 +244,10 @@ function extractColonStructuredData(text: string): {
 
 function extractAddressHint(subject: string, body: string): string | undefined {
   const combined = `${subject}\n${body}`;
+  const labeled = combined.match(/(?:^|\n)\s*(?:klienta\s*)?adrese\s*:\s*(.+)$/im);
+  if (labeled?.[1]?.trim()) {
+    return labeled[1].trim().replace(/\s+/g, " ");
+  }
 
   const patterns = [
     /"([^"]{4,80})"/,

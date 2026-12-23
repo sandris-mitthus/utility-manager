@@ -1,21 +1,23 @@
 import { getPublicSiteOrigin } from "@/app/lib/settings/repository";
 import { buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
-import { METER_TYPE_LABELS, METER_TYPE_ORDER } from "@/app/lib/utility/helpers";
+import { groupMetersForReadingForm, METER_TYPE_LABELS } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityMeter } from "@/app/lib/utility/types";
 
 export const EMAIL_DESIGN_SUBJECT = "Lūdzam nodot skaitītāju rādījumus";
 
 const DESIGN_REPLY_LINES = [
   "Klienta numurs: KLIENTA NUMURS",
+  "Klienta adrese: ADRESE",
   "Aukstais ūdens: AUKSTA ŪDENS RĀDĪJUMI",
   "Karstais ūdens: KARSTA ŪDENS RĀDĪJUMI",
   "Kanalizācija: KANALIZĀCIJAS RĀDĪJUMS",
 ];
 
 const READING_PLACEHOLDER = "KLIENTA IEVADĪTAIS SKAITĪTĀJA RĀDĪJUMS";
+const ADDRESS_LABEL = "Klienta adrese";
 
 export type ClientReadingEmailInput = {
-  client: Pick<UtilityClient, "clientNumber" | "publicToken">;
+  client: Pick<UtilityClient, "clientNumber" | "publicToken" | "address">;
   meters: UtilityMeter[];
 };
 
@@ -34,6 +36,14 @@ function isClientCodeLine(label: string): boolean {
   return /^klienta\s*(kods|numurs|nr\.?)\b/i.test(withoutDiacritics(label).trim());
 }
 
+function isClientAddressLine(label: string): boolean {
+  return /^(?:klienta\s*)?adrese\b/i.test(withoutDiacritics(label).trim());
+}
+
+function isFilledReplyLine(label: string): boolean {
+  return isClientCodeLine(label) || isClientAddressLine(label);
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -41,17 +51,6 @@ function escapeHtml(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function orderedMeters(meters: UtilityMeter[]): UtilityMeter[] {
-  return [...meters].sort((left, right) => {
-    const typeCompare = METER_TYPE_ORDER.indexOf(left.type) - METER_TYPE_ORDER.indexOf(right.type);
-    if (typeCompare !== 0) {
-      return typeCompare;
-    }
-
-    return left.number.localeCompare(right.number, "lv", { numeric: true });
-  });
 }
 
 /** Veids (tips - numurs): vieta, kur klients ieraksta rādījumu. */
@@ -67,11 +66,31 @@ export function buildClientReplyLines(
   clientNumber: string,
   meters: UtilityMeter[],
   clientLabel = "Klienta numurs",
+  clientAddress = "",
 ): string[] {
-  return [
-    `${clientLabel}: ${clientNumber}`,
-    ...orderedMeters(meters).map((meter) => meterReplyLine(meter)),
-  ];
+  const groups = groupMetersForReadingForm(meters, clientAddress);
+  const lines = [`${clientLabel}: ${clientNumber}`];
+
+  if (groups.length === 0) {
+    const address = clientAddress.trim();
+    if (address) {
+      lines.push(`${ADDRESS_LABEL}: ${address}`);
+    }
+    return lines;
+  }
+
+  for (const group of groups) {
+    if (group.address) {
+      lines.push(`${ADDRESS_LABEL}: ${group.address}`);
+    }
+    for (const typeGroup of group.types) {
+      for (const meter of typeGroup.meters) {
+        lines.push(meterReplyLine(meter));
+      }
+    }
+  }
+
+  return lines;
 }
 
 /** Saglabā email-design.html klienta rindas nosaukumu un aizpilda skaitītājus no klienta datiem. */
@@ -79,16 +98,18 @@ export function personalizeDesignLines(
   lines: string[],
   clientNumber: string,
   meters: UtilityMeter[],
+  clientAddress = "",
 ): string[] {
   const clientLine = lines.find((line) => isClientCodeLine((line.split(":")[0] ?? line).trim()));
   const clientLabel = clientLine ? (clientLine.split(":")[0] ?? "Klienta numurs").trim() : "Klienta numurs";
-  return buildClientReplyLines(clientNumber, meters, clientLabel);
+  return buildClientReplyLines(clientNumber, meters, clientLabel, clientAddress);
 }
 
 export function buildClientReplyText(
   template: string,
   clientNumber: string,
   meters: UtilityMeter[],
+  clientAddress = "",
 ): string {
   const source = template.trim();
   const lines = (source || DESIGN_REPLY_LINES.join("\n"))
@@ -96,7 +117,7 @@ export function buildClientReplyText(
     .map((line) => line.trim())
     .filter(Boolean);
 
-  return personalizeDesignLines(lines, clientNumber, meters).join("\n");
+  return personalizeDesignLines(lines, clientNumber, meters, clientAddress).join("\n");
 }
 
 export function readDesignReplyLines(html: string): string[] {
@@ -118,7 +139,7 @@ function readingsCellHtml(lines: string[]): string {
       const separator = line.indexOf(":");
       const label = separator === -1 ? line : line.slice(0, separator).trim();
       const value = separator === -1 ? "" : line.slice(separator + 1).trim();
-      if (isClientCodeLine(label)) {
+      if (isFilledReplyLine(label)) {
         return `${escapeHtml(label)}: ${escapeHtml(value)}`;
       }
 
@@ -133,7 +154,7 @@ function examplePlainLines(lines: string[]): string[] {
   return lines.map((line) => {
     const separator = line.indexOf(":");
     const label = separator === -1 ? line : line.slice(0, separator).trim();
-    if (isClientCodeLine(label)) {
+    if (isFilledReplyLine(label)) {
       return line.trim();
     }
 
@@ -201,7 +222,7 @@ function plainText(lines: string[], readingUrl: string): string {
   return [
     "Labdien!",
     "",
-    "Ir laiks nodot skaitītāju rādījumus. Lūdzam atbildēt uz šo e-pastu un nosūtīt atbildi ar Jūsu aizpildītiem datiem. Lielo burtu vietā ierakstiet savu klienta numuru un rādījumus, kas šobrīd redzami uz skaitītājiem.",
+    "Ir laiks nodot skaitītāju rādījumus. Lūdzam atbildēt uz šo e-pastu un nosūtīt atbildi ar Jūsu aizpildītiem datiem. Pārbaudiet, vai norādītā adrese ir pareiza. Lielo burtu vietā ierakstiet rādījumus, kas šobrīd redzami uz skaitītājiem.",
     "",
     "Rādījumus var nodot arī sistēmas tīmekļa lapā. Nospiediet saiti, lai atvērtu savus skaitītājus un nodotu rādījumus.",
     ...(readingUrl ? [readingUrl] : []),
@@ -230,6 +251,7 @@ export async function applyClientToEmailDesign(
     readDesignReplyLines(templateHtml),
     clientNumber,
     input.meters,
+    input.client.address,
   );
   const replyText = lines.join("\n");
   const siteOrigin = await getPublicSiteOrigin();
