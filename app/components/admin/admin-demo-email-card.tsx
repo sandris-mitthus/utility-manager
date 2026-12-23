@@ -16,6 +16,7 @@ import {
   clientsMatchingEmail,
   getClientMeters,
   isValidEmail,
+  normalizeEmail,
   normalizeLookup,
 } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityState } from "@/app/lib/utility/types";
@@ -57,6 +58,18 @@ function clientMatchesQuery(client: UtilityClient, query: string): boolean {
 function meterCountFor(state: Pick<UtilityState, "meters">, clientId: string): number {
   return getClientMeters(state, clientId).length;
 }
+
+function splitRecipientEmails(value: string): string[] {
+  return value
+    .split(/[,;\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+type EmailRecipientClient = {
+  client: UtilityClient;
+  recipient: string;
+};
 
 function DemoEmailPreviewModal({
   preview,
@@ -240,6 +253,8 @@ export function AdminDemoEmailCard() {
   const [hintsOpen, setHintsOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [to, setTo] = useState("");
+  const [addedEmails, setAddedEmails] = useState<string[]>([]);
+  const [excludedClientIds, setExcludedClientIds] = useState<string[]>([]);
   const [entryMode, setEntryMode] = useState<EntryMode>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [preview, setPreview] = useState<ClientReadingEmail | null>(null);
@@ -252,10 +267,31 @@ export function AdminDemoEmailCard() {
     [selectedClientId, state.clients],
   );
 
+  const matchedEmailClients = useMemo(() => {
+    const seen = new Set<string>();
+    const matches: EmailRecipientClient[] = [];
+    for (const email of addedEmails) {
+      for (const client of clientsMatchingEmail(state.clients, email)) {
+        if (seen.has(client.id)) {
+          continue;
+        }
+        seen.add(client.id);
+        matches.push({ client, recipient: email });
+      }
+    }
+    return matches;
+  }, [addedEmails, state.clients]);
+
   const emailClients = useMemo(
-    () => (entryMode === "email" ? clientsMatchingEmail(state.clients, to) : []),
-    [entryMode, state.clients, to],
+    () => matchedEmailClients.filter((item) => !excludedClientIds.includes(item.client.id)),
+    [excludedClientIds, matchedEmailClients],
   );
+
+  const draftEmail = to.trim();
+  const draftHasNoContracts =
+    entryMode !== "client" &&
+    isValidEmail(draftEmail) &&
+    clientsMatchingEmail(state.clients, draftEmail).length === 0;
 
   const hints = useMemo(() => {
     if (!query.trim() || isValidEmail(query)) {
@@ -294,19 +330,93 @@ export function AdminDemoEmailCard() {
     setHintsOpen(false);
     setSelectedClientId(null);
     setTo("");
+    setAddedEmails([]);
+    setExcludedClientIds([]);
     setEntryMode(null);
     setConfirmSendAll(false);
   }
 
-  function enterEmailMode(email: string) {
+  function addRecipientEmails(raw: string, reportUnmatched = false): boolean {
+    const emails = splitRecipientEmails(raw);
+    if (emails.length === 0) {
+      return false;
+    }
+
+    const nextEmails = [...addedEmails];
+    const restoredIds = new Set<string>();
+    let addedAny = false;
+    let invalidEmail = "";
+
+    for (const email of emails) {
+      if (!isValidEmail(email)) {
+        invalidEmail = email;
+        continue;
+      }
+
+      const matches = clientsMatchingEmail(state.clients, email);
+      if (matches.length === 0) {
+        continue;
+      }
+
+      const normalized = normalizeEmail(email);
+      if (!nextEmails.some((item) => normalizeEmail(item) === normalized)) {
+        nextEmails.push(email.trim());
+      }
+      for (const client of matches) {
+        restoredIds.add(client.id);
+      }
+      addedAny = true;
+    }
+
+    if (!addedAny) {
+      if (reportUnmatched) {
+        setFeedback({
+          message: invalidEmail && emails.length === 1
+            ? "Norādiet derīgu saņēmēja e-pastu."
+            : "Šim e-pastam nav piesaistītu līgumu.",
+          variant: "error",
+        });
+      }
+      return false;
+    }
+
+    setAddedEmails(nextEmails);
+    setExcludedClientIds((current) => current.filter((id) => !restoredIds.has(id)));
     setEntryMode("email");
     setSelectedClientId(null);
     setQuery("");
     setHintsOpen(false);
-    setTo(email.trim());
+    setTo("");
+    return true;
+  }
+
+  function enterEmailMode(email: string) {
+    if (!addRecipientEmails(email, true)) {
+      setEntryMode("email");
+      setSelectedClientId(null);
+      setQuery("");
+      setHintsOpen(false);
+      setTo(email.trim());
+    }
+  }
+
+  function removeEmailClient(clientId: string) {
+    setExcludedClientIds((current) => (current.includes(clientId) ? current : [...current, clientId]));
   }
 
   function selectClient(client: UtilityClient) {
+    if (addedEmails.length > 0 || entryMode === "email") {
+      const email = client.email.trim();
+      if (email) {
+        addRecipientEmails(email, true);
+      } else {
+        setFeedback({ message: "Šim klientam nav e-pasta.", variant: "error" });
+      }
+      setQuery("");
+      setHintsOpen(false);
+      return;
+    }
+
     setTo((current) => {
       const previous = selectedClient?.email.trim() ?? "";
       const next = client.email.trim();
@@ -330,12 +440,30 @@ export function AdminDemoEmailCard() {
   }
 
   function onRecipientChange(value: string) {
-    setTo(value);
     if (entryMode === "client") {
+      setTo(value);
       return;
     }
 
-    if (isValidEmail(value)) {
+    const endsWithSeparator = /[,;\s]$/.test(value);
+    const parts = splitRecipientEmails(value);
+    if (endsWithSeparator || parts.length > 1) {
+      if (!addRecipientEmails(value, endsWithSeparator)) {
+        setTo(endsWithSeparator ? parts.join(" ") : value);
+        if (addedEmails.length > 0 || parts.some((part) => isValidEmail(part))) {
+          setEntryMode("email");
+        }
+      }
+      return;
+    }
+
+    if (isValidEmail(value) && clientsMatchingEmail(state.clients, value).length > 0) {
+      addRecipientEmails(value);
+      return;
+    }
+
+    setTo(value);
+    if (addedEmails.length > 0 || isValidEmail(value)) {
       setEntryMode("email");
       setSelectedClientId(null);
       return;
@@ -343,6 +471,15 @@ export function AdminDemoEmailCard() {
 
     if (entryMode === "email") {
       setEntryMode(null);
+    }
+  }
+
+  function commitRecipientDraft() {
+    if (entryMode === "client" || !to.trim()) {
+      return;
+    }
+    if (!addRecipientEmails(to, true) && isValidEmail(to)) {
+      setEntryMode("email");
     }
   }
 
@@ -409,9 +546,16 @@ export function AdminDemoEmailCard() {
   }
 
   async function sendAllForEmail() {
-    if (!isValidEmail(to) || emailClients.length === 0) {
+    if (emailClients.length === 0) {
       setFeedback({ message: "Ievadiet e-pastu, kuram ir piesaistīti līgumi.", variant: "error" });
       return;
+    }
+
+    const batches = new Map<string, string[]>();
+    for (const item of emailClients) {
+      const current = batches.get(item.recipient) ?? [];
+      current.push(item.client.id);
+      batches.set(item.recipient, current);
     }
 
     await runPendingAction("send-all", (value) => {
@@ -421,7 +565,7 @@ export function AdminDemoEmailCard() {
         method: "POST",
         headers: adminMutationHeaders(csrfToken),
         body: JSON.stringify({
-          email: to.trim(),
+          batches: [...batches.entries()].map(([email, clientIds]) => ({ email, clientIds })),
         }),
       });
       const json = (await response.json()) as {
@@ -438,7 +582,7 @@ export function AdminDemoEmailCard() {
       }
 
       setFeedback({
-        message: json.message || `Demo e-pasti nosūtīti uz ${to.trim()}.`,
+        message: json.message || "Demo e-pasti nosūtīti.",
         variant: (json.failed ?? 0) > 0 ? "warning" : "success",
       });
     });
@@ -448,7 +592,9 @@ export function AdminDemoEmailCard() {
     event.preventDefault();
     if (entryMode === "client" && selectedClient) {
       void sendOne(selectedClient.id, to);
+      return;
     }
+    commitRecipientDraft();
   }
 
   const clientModeReady = entryMode === "client" && Boolean(selectedClient) && isValidEmail(to);
@@ -461,8 +607,9 @@ export function AdminDemoEmailCard() {
           <h2 className="text-base font-semibold text-zinc-900">Demo e-pasts klientiem</h2>
           <p className="mt-1 text-sm text-zinc-500">
             E-pasts izmanto saskaņoto dizainu. Vispirms izvēlieties līgumu, vai ievadiet klienta
-            e-pastu, lai redzētu visus šī e-pasta līgumus. Katram līguma numuram aiziet sava vēstule,
-            tāpat kā atgādinājumu cron. Sūta caur Resend.
+            e-pastu, lai pievienotu visus šī e-pasta līgumus. Pēc pievienošanas lauks iztukšojas, un
+            varat ierakstīt nākamo e-pastu. Katram līguma numuram aiziet sava vēstule, tāpat kā
+            atgādinājumu cron. Sūta caur Resend.
           </p>
         </div>
 
@@ -541,13 +688,44 @@ export function AdminDemoEmailCard() {
             value={to}
             disabled={isBusy}
             onChange={(event) => onRecipientChange(event.target.value)}
+            onBlur={commitRecipientDraft}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || entryMode === "client") {
+                return;
+              }
+              event.preventDefault();
+              commitRecipientDraft();
+            }}
             placeholder="klients@example.com"
             icon={<IconMail className="size-4" />}
             wrapperClassName="mt-1"
           />
+          {emailClients.length > 0 ? (
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {emailClients.map(({ client, recipient }) => (
+                <li
+                  key={client.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 py-1 pl-2.5 pr-1 text-sm text-emerald-950"
+                  title={`${client.address} · ${recipient}`}
+                >
+                  <span className="truncate font-medium">{client.clientNumber}</span>
+                  <button
+                    type="button"
+                    aria-label={`Noņemt ${client.clientNumber}`}
+                    title="Noņemt"
+                    disabled={isBusy}
+                    onClick={() => removeEmailClient(client.id)}
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    <IconX className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <p className="mt-1 text-xs text-zinc-500">
-            {entryMode === "email"
-              ? "Līgumi tiek meklēti pēc šī e-pasta, un vēstules aiziet uz šo pašu adresi."
+            {entryMode === "email" || addedEmails.length > 0
+              ? "Ievadiet e-pastu, lai pievienotu tā līgumus. Lauks pēc tam iztukšojas, un varat pievienot nākamo adresi. Vēstules aiziet uz attiecīgo e-pastu."
               : "Izvēloties klientu, lauks aizpildās ar viņa e-pastu, ja pats neesat ierakstījis citu adresi. Ja vispirms ierakstāt e-pastu, parādās visi šī e-pasta līgumi."}
           </p>
         </div>
@@ -571,16 +749,21 @@ export function AdminDemoEmailCard() {
               />
             </div>
           </div>
-        ) : entryMode === "email" && isValidEmail(to) ? (
+        ) : addedEmails.length > 0 || draftHasNoContracts ? (
           <div className="space-y-2">
-            <p className="text-sm text-zinc-600">
-              {emailClients.length === 0
-                ? "Šim e-pastam nav piesaistītu līgumu."
-                : emailClients.length === 1
-                  ? "Šim e-pastam ir 1 līgums."
-                  : `Šim e-pastam ir ${emailClients.length} līgumi. Katrs saņem savu vēstuli.`}
-            </p>
-            {emailClients.map((client) => {
+            {draftHasNoContracts ? (
+              <p className="text-sm text-zinc-600">Šim e-pastam nav piesaistītu līgumu.</p>
+            ) : null}
+            {addedEmails.length > 0 ? (
+              <p className="text-sm text-zinc-600">
+                {emailClients.length === 0
+                  ? "Nav atlasītu līgumu. Noņemtie klienti nesaņems demo e-pastu."
+                  : emailClients.length === 1
+                    ? "Atlasīts 1 līgums."
+                    : `Atlasīti ${emailClients.length} līgumi. Katrs saņem savu vēstuli.`}
+              </p>
+            ) : null}
+            {emailClients.map(({ client, recipient }) => {
               const previewLoading =
                 pendingAction?.type === "preview" && pendingAction.clientId === client.id;
               const sendLoading = pendingAction?.type === "send" && pendingAction.clientId === client.id;
@@ -607,7 +790,7 @@ export function AdminDemoEmailCard() {
                       icon={<IconSend />}
                       disabled={isBusy}
                       loading={sendLoading}
-                      onClick={() => void sendOne(client.id, to)}
+                      onClick={() => void sendOne(client.id, recipient)}
                     >
                       Nosūtīt
                     </ActionButton>
@@ -619,7 +802,7 @@ export function AdminDemoEmailCard() {
         ) : (
           <p className="text-sm text-zinc-500">
             Ievadiet klienta kodu, vārdu vai adresi un izvēlieties no hint saraksta, vai ierakstiet
-            e-pastu, lai redzētu visus šī e-pasta līgumus.
+            e-pastu, lai pievienotu visus šī e-pasta līgumus.
           </p>
         )}
 
@@ -647,7 +830,7 @@ export function AdminDemoEmailCard() {
           </div>
         ) : null}
 
-        {entryMode === "email" && emailClients.length > 1 ? (
+        {emailClients.length > 1 ? (
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ActionButton
               type="button"
@@ -662,7 +845,7 @@ export function AdminDemoEmailCard() {
           </div>
         ) : null}
 
-        {entryMode ? (
+        {entryMode || addedEmails.length > 0 || to.trim() ? (
           <div className="flex justify-end">
             <ActionButton
               type="button"
@@ -682,7 +865,7 @@ export function AdminDemoEmailCard() {
       {confirmSendAll ? (
         <ConfirmCloseDialog
           title="Nosūtīt visus e-pastus?"
-          message={`Nosūtīt ${emailClients.length} vēstules uz ${to.trim()}? Katrs līguma numurs saņem savu e-pastu, tāpat kā atgādinājumu cron.`}
+          message={`Nosūtīt ${emailClients.length} vēstules? Katrs līguma numurs saņem savu e-pastu uz attiecīgo adresi, tāpat kā atgādinājumu cron.`}
           confirmLabel="Nosūtīt"
           cancelLabel="Atcelt"
           onCancel={() => setConfirmSendAll(false)}

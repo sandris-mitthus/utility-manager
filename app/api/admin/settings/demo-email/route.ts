@@ -104,37 +104,59 @@ async function sendOneDemoEmail(input: {
   return { clientNumber: rendered.clientNumber };
 }
 
+type DemoEmailBatchGroup = {
+  email: string;
+  clientIds?: string[];
+};
+
+type DemoEmailBatchResult = {
+  success: boolean;
+  status: number;
+  message: string;
+  sent: number;
+  failed: number;
+  paused: boolean;
+};
+
+async function resolveDemoEmailTargets(group: DemoEmailBatchGroup): Promise<
+  | { ok: true; to: string; targets: Awaited<ReturnType<typeof loadClientsByEmail>> }
+  | { ok: false; status: number; message: string }
+> {
+  const matched = await loadClientsByEmail(group.email);
+  if (matched.length === 0) {
+    return { ok: false, status: 404, message: "Šim e-pastam nav piesaistītu līgumu." };
+  }
+
+  const requestedIds = group.clientIds ? new Set(group.clientIds) : null;
+  const targets = requestedIds ? matched.filter((client) => requestedIds.has(client.id)) : matched;
+  if (targets.length === 0 || (requestedIds && targets.length !== requestedIds.size)) {
+    return { ok: false, status: 400, message: "Izvēlētie līgumi nav piesaistīti šim e-pastam." };
+  }
+
+  return { ok: true, to: group.email.trim(), targets };
+}
+
 async function sendDemoEmailsForAddress(input: {
   adminEmail: string;
   email: string;
   clientIds?: string[];
-}): Promise<Response> {
-  const matched = await loadClientsByEmail(input.email);
-  if (matched.length === 0) {
-    return Response.json(
-      { success: false, message: "Šim e-pastam nav piesaistītu līgumu." },
-      { status: 404 },
-    );
+  startedAt?: number;
+  pauseBeforeFirst?: boolean;
+}): Promise<DemoEmailBatchResult> {
+  const resolved = await resolveDemoEmailTargets(input);
+  if (!resolved.ok) {
+    return {
+      success: false,
+      status: resolved.status,
+      message: resolved.message,
+      sent: 0,
+      failed: 0,
+      paused: false,
+    };
   }
 
-  const requestedIds = input.clientIds ? new Set(input.clientIds) : null;
-  const targets = requestedIds ? matched.filter((client) => requestedIds.has(client.id)) : matched;
-  if (targets.length === 0) {
-    return Response.json(
-      { success: false, message: "Izvēlētie līgumi nav piesaistīti šim e-pastam." },
-      { status: 400 },
-    );
-  }
-
-  if (requestedIds && targets.length !== requestedIds.size) {
-    return Response.json(
-      { success: false, message: "Izvēlētie līgumi nav piesaistīti šim e-pastam." },
-      { status: 400 },
-    );
-  }
-
-  const to = input.email.trim();
-  const startedAt = Date.now();
+  const { to, targets } = resolved;
+  const startedAt = input.startedAt ?? Date.now();
   let sent = 0;
   let failed = 0;
   let pausedMessage = "";
@@ -142,7 +164,7 @@ async function sendDemoEmailsForAddress(input: {
   const sentNumbers: string[] = [];
 
   for (const [index, client] of targets.entries()) {
-    if (index > 0) {
+    if (index > 0 || input.pauseBeforeFirst) {
       await sleep(READING_REMINDER_SEND_GAP_MS);
     }
 
@@ -196,6 +218,90 @@ async function sendDemoEmailsForAddress(input: {
   });
 
   if (sent === 0) {
+    return {
+      success: false,
+      status: 400,
+      message: pausedMessage || firstFailure || "Neizdevās nosūtīt demo e-pastus.",
+      sent,
+      failed,
+      paused: Boolean(pausedMessage),
+    };
+  }
+
+  const message = pausedMessage
+    ? `${pausedMessage} Nosūtīti: ${sent}. Neizdevās: ${failed}.`
+    : failed > 0
+      ? `Nosūtīti: ${sent}. Neizdevās: ${failed}.`
+      : sent === 1
+        ? `Demo e-pasts nosūtīts uz ${to}.`
+        : `Nosūtīti ${sent} demo e-pasti uz ${to}.`;
+
+  return {
+    success: true,
+    status: 200,
+    message,
+    sent,
+    failed,
+    paused: Boolean(pausedMessage),
+  };
+}
+
+async function sendDemoEmailBatches(input: {
+  adminEmail: string;
+  groups: DemoEmailBatchGroup[];
+}): Promise<Response> {
+  let totalTargets = 0;
+
+  for (const group of input.groups) {
+    const resolved = await resolveDemoEmailTargets(group);
+    if (!resolved.ok) {
+      return Response.json({ success: false, message: resolved.message }, { status: resolved.status });
+    }
+    totalTargets += resolved.targets.length;
+  }
+
+  if (totalTargets > 30) {
+    return Response.json(
+      { success: false, message: "Vienā reizē var nosūtīt līdz 30 demo e-pastiem." },
+      { status: 400 },
+    );
+  }
+
+  const startedAt = Date.now();
+  let sent = 0;
+  let failed = 0;
+  let pausedMessage = "";
+  let firstFailure = "";
+  let pauseBeforeFirst = false;
+  const recipients = new Set<string>();
+
+  for (const group of input.groups) {
+    const result = await sendDemoEmailsForAddress({
+      adminEmail: input.adminEmail,
+      email: group.email,
+      clientIds: group.clientIds,
+      startedAt,
+      pauseBeforeFirst,
+    });
+    sent += result.sent;
+    failed += result.failed;
+    pauseBeforeFirst = true;
+    recipients.add(group.email.trim());
+
+    if (!result.success && result.sent === 0 && !firstFailure) {
+      firstFailure = result.message;
+    }
+    if (result.paused) {
+      pausedMessage = result.message;
+      break;
+    }
+    if (!result.success && result.failed === 0 && result.sent === 0) {
+      firstFailure = result.message;
+      break;
+    }
+  }
+
+  if (sent === 0) {
     return Response.json(
       {
         success: false,
@@ -207,13 +313,15 @@ async function sendDemoEmailsForAddress(input: {
     );
   }
 
+  const recipientLabel =
+    recipients.size === 1 ? [...recipients][0] : `${recipients.size} adresēm`;
   const message = pausedMessage
     ? `${pausedMessage} Nosūtīti: ${sent}. Neizdevās: ${failed}.`
     : failed > 0
       ? `Nosūtīti: ${sent}. Neizdevās: ${failed}.`
       : sent === 1
-        ? `Demo e-pasts nosūtīts uz ${to}.`
-        : `Nosūtīti ${sent} demo e-pasti uz ${to}.`;
+        ? `Demo e-pasts nosūtīts uz ${recipientLabel}.`
+        : `Nosūtīti ${sent} demo e-pasti uz ${recipientLabel}.`;
 
   return Response.json({
     success: true,
@@ -240,10 +348,13 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      return await sendDemoEmailsForAddress({
+      const groups =
+        "batches" in batch.data
+          ? batch.data.batches
+          : [{ email: batch.data.email, clientIds: batch.data.clientIds }];
+      return await sendDemoEmailBatches({
         adminEmail: auth.admin.email,
-        email: batch.data.email,
-        clientIds: batch.data.clientIds,
+        groups,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Neizdevās nosūtīt demo e-pastus.";
