@@ -19,6 +19,7 @@ import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
 import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
 import { AdminLogoField } from "@/app/components/admin/admin-logo-field";
+import { AdminReadingsReportCard } from "@/app/components/admin/admin-readings-report-card";
 
 type FeedbackState = {
   message: string;
@@ -241,6 +242,8 @@ Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`}
           </ActionButton>
         </div>
       </form>
+
+      <AdminReadingsReportCard />
 
       <AdminDemoEmailCard />
 

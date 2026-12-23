@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
-import { ActionButton } from "@/app/components/ui/action-button";
+import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
   type FeedbackToastVariant,
@@ -17,12 +17,11 @@ import {
   IconAngleLeft,
   IconDownload,
   IconHome,
-  IconRefresh,
   IconSend,
   IconSpinner,
 } from "@/app/components/ui/icons";
-import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
+import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import {
   calculateConsumption,
   formatMonthLabel,
@@ -50,15 +49,6 @@ import {
 type FeedbackState = {
   message: string;
   variant: FeedbackToastVariant;
-};
-
-type GoogleSheetSyncResponse = {
-  success: boolean;
-  message?: string;
-  data?: {
-    syncedCount: number;
-    spreadsheetUrl: string | null;
-  };
 };
 
 type SubmissionBoardResponse = {
@@ -99,11 +89,15 @@ export function AdminSubmissionsTab({
   initialMonth?: string;
   initialBoard?: AdminSubmissionBoardView;
 }) {
-  const { csrfToken } = useAdminData();
+  const { csrfToken, state } = useAdminData();
+  const canSendReport = Boolean(state.settings.readingsReportEmail.trim());
   const currentMonth = getCurrentMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(initialMonth ?? currentMonth);
-  const [pendingAction, setPendingAction] = useState<"google-sheet" | "csv" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"csv" | "send" | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [confirmSend, setConfirmSend] = useState(false);
+  const [reportLastSentAt, setReportLastSentAt] = useState<string | null>(null);
+  const [reportStatusLoaded, setReportStatusLoaded] = useState(false);
   const [summary, setSummary] = useState<AdminSubmissionBoardSummary | null>(
     initialBoard?.summary ?? null,
   );
@@ -268,6 +262,39 @@ export function AdminSubmissionsTab({
     };
   }, [initialMonth, selectedMonth, useServerBoard]);
 
+  useEffect(() => {
+    let ignore = false;
+
+    void fetch("/api/admin/readings-report", {
+      headers: adminMutationHeaders(csrfToken),
+    })
+      .then(async (response) => {
+        const json = (await response.json()) as {
+          success?: boolean;
+          data?: { lastSentAt?: string | null };
+        };
+        return { response, json };
+      })
+      .then(({ response, json }) => {
+        if (ignore) {
+          return;
+        }
+        if (response.ok && json.success) {
+          setReportLastSentAt(json.data?.lastSentAt ?? null);
+        }
+        setReportStatusLoaded(true);
+      })
+      .catch(() => {
+        if (!ignore) {
+          setReportStatusLoaded(true);
+        }
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [csrfToken]);
+
   function selectMonth(month: string) {
     setUseServerBoard(false);
     setSelectedMonth(month);
@@ -293,26 +320,31 @@ export function AdminSubmissionsTab({
     });
   }
 
-  async function handleSyncGoogleSheet() {
-    await runPendingAction("google-sheet", setPendingAction, async () => {
-      const response = await fetch("/api/admin/submissions/google-sheet", {
+  async function handleSendReport() {
+    await runPendingAction("send", setPendingAction, async () => {
+      const response = await fetch("/api/admin/readings-report", {
         method: "POST",
         headers: adminMutationHeaders(csrfToken),
         body: JSON.stringify({ month: selectedMonth }),
       });
-      const json = (await response.json()) as GoogleSheetSyncResponse;
+      const json = (await response.json()) as {
+        success?: boolean;
+        message?: string;
+        data?: { lastSentAt?: string | null };
+      };
 
-      if (!response.ok || !json.success || !json.data) {
+      if (!response.ok || !json.success) {
         setFeedback({
-          message: json.message || "Neizdevās atjaunot Google Sheet.",
+          message: json.message || "Neizdevās nosūtīt atskaiti.",
           variant: "error",
         });
         return;
       }
 
-      const suffix = json.data.spreadsheetUrl ? ` Fails: ${json.data.spreadsheetUrl}` : "";
+      setReportLastSentAt(json.data?.lastSentAt ?? new Date().toISOString());
+      setConfirmSend(false);
       setFeedback({
-        message: `Google Sheet atjaunots: ${json.data.syncedCount} ieraksti.${suffix}`,
+        message: json.message || "Atskaite nosūtīta.",
         variant: "success",
       });
     });
@@ -327,6 +359,15 @@ export function AdminSubmissionsTab({
           message={feedback.message}
           variant={feedback.variant}
           onDismiss={() => setFeedback(null)}
+        />
+      ) : null}
+      {confirmSend && canSendReport ? (
+        <ConfirmCloseDialog
+          title="Nosūtīt atskaiti?"
+          message={`CSV fails par ${formatMonthLabel(selectedMonth)} tiks nosūtīts uz iestatījumos norādīto e-pastu.`}
+          confirmLabel="Sūtīt"
+          onCancel={() => setConfirmSend(false)}
+          onConfirm={() => handleSendReport()}
         />
       ) : null}
       <div className="space-y-6">
@@ -344,55 +385,61 @@ export function AdminSubmissionsTab({
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <ActionButton
-            type="button"
-            variant="secondary"
-            icon={<IconRefresh />}
-            loading={pendingAction === "google-sheet"}
-            disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
-            onClick={handleSyncGoogleSheet}
-          >
-            Atjaunot Google Sheet
-          </ActionButton>
-          <div className="inline-flex">
-            <button
-              type="button"
-              disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
-              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-l-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <IconSend />
-              Sūtīt
-            </button>
-            <button
-              type="button"
-              disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
-              onClick={() => void handleDownloadCsv()}
-              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-r-lg border border-l-0 border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <IconDownload />
-              CSV
-            </button>
-          </div>
-          <button
-            type="button"
-            className={secondaryButtonClassName}
-            disabled={isBusy || showMonthLoading}
-            onClick={() => selectMonth(previousMonthKey)}
-          >
-            <IconAngleLeft />
-            {previousMonthLabel}
-          </button>
-          {!isCurrentMonth ? (
+        <div className="flex flex-col items-stretch gap-1 sm:items-end">
+          <div className="flex flex-wrap gap-2">
+            <div className="inline-flex">
+              {canSendReport ? (
+                <button
+                  type="button"
+                  disabled={isBusy || showMonthLoading}
+                  onClick={() => setConfirmSend(true)}
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-l-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {pendingAction === "send" ? <IconSpinner /> : <IconSend />}
+                  Sūtīt
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={isBusy || showMonthLoading || submittedMeterCount === 0}
+                onClick={() => void handleDownloadCsv()}
+                className={`inline-flex cursor-pointer items-center justify-center gap-2 border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  canSendReport ? "rounded-r-lg border-l-0" : "rounded-lg"
+                }`}
+              >
+                <IconDownload />
+                CSV
+              </button>
+            </div>
             <button
               type="button"
               className={secondaryButtonClassName}
               disabled={isBusy || showMonthLoading}
-              onClick={() => selectMonth(currentMonth)}
+              onClick={() => selectMonth(previousMonthKey)}
             >
-              <IconHome />
-              Šis mēnesis
+              <IconAngleLeft />
+              {previousMonthLabel}
             </button>
+            {!isCurrentMonth ? (
+              <button
+                type="button"
+                className={secondaryButtonClassName}
+                disabled={isBusy || showMonthLoading}
+                onClick={() => selectMonth(currentMonth)}
+              >
+                <IconHome />
+                Šis mēnesis
+              </button>
+            ) : null}
+          </div>
+          {canSendReport ? (
+            <p className="text-xs text-zinc-500">
+              {reportStatusLoaded
+                ? reportLastSentAt
+                  ? `Atskaite nosūtīta: ${formatDateTimeDisplay(reportLastSentAt)}`
+                  : "Atskaite vēl nav nosūtīta"
+                : "Ielādē atskaites statusu..."}
+            </p>
           ) : null}
         </div>
       </div>

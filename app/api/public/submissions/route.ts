@@ -14,15 +14,7 @@ function getPublicSubmissionErrorCode(error: unknown): string {
     return "unknown";
   }
 
-  if (error.message.includes("Google Sheets autorizācija")) {
-    return "google_oauth_invalid";
-  }
-
-  if (error.message.includes("Google Sheets nav konfigurēts")) {
-    return "google_sheets_not_configured";
-  }
-
-  return "public_submission_sync_failed";
+  return "public_submission_failed";
 }
 
 export async function POST(request: NextRequest) {
@@ -56,11 +48,6 @@ export async function POST(request: NextRequest) {
         validation.month,
         validation.readings,
         Object.fromEntries(submittedMeters.map((meter) => [meter.id, meter.previousReading])),
-        {
-          client: validation.client,
-          meters: validation.meters,
-        },
-        true,
       );
     } catch (submitError) {
       await writeSystemAuditLog({
@@ -72,7 +59,7 @@ export async function POST(request: NextRequest) {
           month: validation.month,
           meterCount: submittedMeters.length,
           source: "public_web",
-          stage: "required_google_sheet_sync_or_db_write",
+          stage: "db_write",
           errorCode: getPublicSubmissionErrorCode(submitError),
         },
       });
@@ -89,7 +76,6 @@ export async function POST(request: NextRequest) {
           month: validation.month,
           meterCount: submittedMeters.length,
           source: "public_web",
-          googleSheetSync: "required_success",
         },
       });
 

@@ -76,6 +76,12 @@ export type AdminContactSettings = PublicContactSettings & {
   readingReminderIntervalMinutes: number;
   readingReminderLastRunAt: string | null;
   readingReminderLastError: string;
+  readingsReportEmail: string;
+  readingsReportSendDay: number | null;
+  readingsReportSendTime: string;
+  readingsReportLastSentAt: string | null;
+  readingsReportLastSentMonth: string;
+  readingsReportLastError: string;
 };
 
 export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
@@ -89,6 +95,9 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   readingReminderEnabled?: boolean;
   readingReminderBatchSize?: number;
   readingReminderIntervalMinutes?: number;
+  readingsReportEmail?: string;
+  readingsReportSendDay?: number | null;
+  readingsReportSendTime?: string;
   appName?: string;
   publicSiteUrl?: string;
 };

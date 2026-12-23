@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.52` (see [Changelog](#changelog))
+**Current version:** `1.0.53` (see [Changelog](#changelog))
 
 ---
 
@@ -28,8 +28,8 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 1. **Web** — klients ievada klienta numuru vai atver personīgo saiti `/r/{public_token}`, aizpilda formu (`POST /api/public/submissions`). Rādījums var būt ar 3 zīmēm aiz komata. Jau iesniegtu skaitītāju šajā mēnesī vairs nevar labot, bet pārējos var nodot vēlāk. Ja adminā norādītas pēdējās X mēneša dienas, ārpus šī perioda iesniegšana ir slēgta.
 2. **E-pasts** — cron-job.org ik pēc 15 minūtēm izsauc `GET /api/cron/fetch-emails`, ievāc nelasītos e-pastus (IMAP), parsē tekstu (Limbažu formāti), piesaista skaitītājiem un **automātiski pievieno** sadaļai „Rādījumi” (`readings_submissions`). Atbildes rinda `Klienta adrese:` palīdz atpazīt objektu un netiek uzskatīta par rādījumu. Adrese un Authorization galvene ir admin **E-pasts** blokā „E-pasta rādījumi”. Konta adrese, parole un IMAP serveris ir tajā pašā sadaļā. Abi veidi dalās vienu mēneša ierakstu — pēc importa web forma rāda „jau iesniegti” līdz nākamajam kalendārajam mēnesim.
 3. **Telefona aģents** — AI Receptionist aģents zvanā pajautā klienta numuru, atrod klientu un pa vienam pieņem skaitītāju rādījumus (`GET`/`POST /api/agent`, Bearer atslēga). Rādījumi iziet tās pašas pārbaudes kā web formā, un pēc tiem aiziet tie paši paziņojumi. Adrese, atslēga, ieslēgšana un jaunas atslēgas ģenerēšana ir sadaļā `/admin/api`.
-4. **Google Sheets** — ja serverī ir Google OAuth ENV (ieteicams) vai service account fallback, katram mēnesim automātiski tiek izveidots savs Spreadsheet fails; katram klientam ir viena rinda, un e-pasta apvienošana atjaunina esošo klienta rindu.
-5. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Atbildes tekstā ir klienta numurs, adrese un skaitītāji; ja līgumam ir vairākas adreses, skaitītāji ir grupēti pa adresēm. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
+4. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Atbildes tekstā ir klienta numurs, adrese un skaitītāji; ja līgumam ir vairākas adreses, skaitītāji ir grupēti pa adresēm. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
+5. **Atskaites** — iestatījumos norāda e-pastu, mēneša dienu un laiku, un ar **Apskatīt dizainu** var redzēt sūtāmās vēstules HTML. Ārējais plānotājs izsauc `GET /api/cron/readings-report` un katru mēnesi norādītajā Rīgas dienā un laikā nosūta tā mēneša CSV. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts; tā nosūta to pašu atskaiti manuāli un rāda pēdējās nosūtīšanas laiku.
 
 ### WhatsApp Business (rezerves kanāls)
 
@@ -47,7 +47,6 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 
 - **Supabase** (Postgres) when env is configured
 - **`app_settings`** singleton (`id = 1`) — `app_name`, logotips un `public_site_url` (`028`); rediģējami iestatījumos. Publiskais domēns tiek izmantots e-pasta pogās, klientu saitēs, cron adresēs un API endpoint
-- **`google_sheet_months`** — mēneša `YYYY-MM` kartējums uz automātiski izveidoto Google Spreadsheet (`013`)
 - **`email_inbox_messages`**, **`email_fetch_state`** — IMAP ievākšana, parsēšana, importa statuss (`010`, `012`)
 - **`contact_settings.email_password`**, **`imap_host`**, **`reading_submission_template`** — admin IMAP/SMTP un FAQ kopējamais rādījumu teksts (`011`, `015`); ENV rezerves variants
 - **`contact_settings.whatsapp_mode`** (`off` / `link` / `api`), **`whatsapp_phone_number_id`**, **`whatsapp_access_token`**, **`whatsapp_notify_number`**, **`whatsapp_template_name`**, **`whatsapp_template_language`**, **`whatsapp_message_template`** — WhatsApp Business kanāls (`018`); tokens un numura ID ar ENV rezerves variantu, tokens klientam netiek atgriezts
@@ -55,6 +54,7 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 - **`contact_settings`**, **`clients`** (`public_token` unikālai rādījumu saitei, `017`), **`meters`** — admin CRUD (migrācijas `005`, `006` sākuma dati)
 - **Klientu reģistrs** (`019`, `020`) — klienta vārds, e-pasts, tālruņi, skaitītāja tipa kods, derīguma termiņš, objekta adrese un apkure; rādījumi glabājas ar 3 zīmēm aiz komata
 - **`readings_submissions.sources`** (`032`) — katram skaitītājam saglabā avotu (`web`, `email`, `whatsapp`, `phone`); CSV un `/admin/submissions` rāda `web` vai `epasts`
+- **`contact_settings` atskaites lauki** (`034`, `035`) — e-pasts, mēneša diena un laiks rādījumu CSV nosūtīšanai; Google Sheet tabula noņemta (`033`)
 - **`contact_settings.reading_window_days`** (`021`) — `0` nozīmē visu mēnesi, citādi rādījumus drīkst nodot tikai pēdējās tik dienas (Eiropas/Rīgas laiks)
 - **`site_integrations`** (`022`, `023`) — Resend: sūtītāja e-pasts, API atslēga un Reply-To; atslēga paliek serverī. Ieslēgta integrācija sūta rādījumu paziņojuma e-pastu; citādi paliek SMTP. Telefona aģenta piekļuves atslēga (`voice_agent`) paliek serverī; `GET/POST /api/agent` atrod klientu un saglabā rādījumu
 - **`admin_users`** — administratoru e-pasta whitelist (`002`–`004`)
@@ -136,12 +136,7 @@ Copy `.env.example` → `.env.local` and fill in **real** values locally. Never 
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business | Server only; rezerve, ja `contact_settings.whatsapp_phone_number_id` ir tukšs |
 | `WHATSAPP_ACCESS_TOKEN` | WhatsApp Business | Server only; rezerve, ja DB tokens nav saglabāts |
 | `WHATSAPP_API_VERSION` | WhatsApp Business | Graph API versija, noklus. `v21.0` |
-| `CRON_SECRET` | Cron (nav obligāts) | Aizsargā `GET /api/cron/fetch-emails` un `GET /api/cron/reading-reminders` (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) |
-| `GOOGLE_SHEETS_ENABLED` | Google Sheets | `false` izslēdz sinhronizāciju arī tad, ja credentials ir iestatīti |
-| `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` + `GOOGLE_OAUTH_REFRESH_TOKEN` | Google Sheets | Ieteicamais variants, lai mēneša failus veidotu lietotāja Google Drive kvotā |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_PRIVATE_KEY` | Google Sheets | Service account credentials; privātajā atslēgā `\n` paliek kā escaped rindas |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Google Sheets | Alternatīva atsevišķiem email/private key ENV |
-| `GOOGLE_SHEETS_FOLDER_ID` | Google Sheets | Neobligāta Drive mape mēneša Spreadsheet failiem; OAuth lietotājam vai service accountam vajag Editor piekļuvi |
+| `CRON_SECRET` | Cron (nav obligāts) | Aizsargā `GET /api/cron/fetch-emails`, `GET /api/cron/reading-reminders` un `GET /api/cron/readings-report` (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) |
 
 ### Supabase setup
 
@@ -163,45 +158,7 @@ npm run db:test
 
 **Service role:** glabājiet `SUPABASE_SERVICE_ROLE_KEY` tikai servera ENV (Vercel). Pēc iespējamā noplūdes incidenta — rotējiet atslēgu Supabase Dashboard → API un atjauniniet deploy ENV.
 
-**Google Sheets:** ieteicamais production variants ir Google OAuth refresh token (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`), jo mēneša Spreadsheet faili tiek veidoti lietotāja Google Drive kvotā. Service account (`GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_PRIVATE_KEY` vai `GOOGLE_SERVICE_ACCOUNT_JSON`) paliek kā fallback, bet parastā My Drive mapē tas nevar izveidot jaunus failus, ja service accountam nav Drive krātuves kvotas. Ja lieto konkrētu Drive mapi, iestati `GOOGLE_SHEETS_FOLDER_ID`. Bez Google ENV rādījumi saglabājas tikai Supabase. Lokālos service account JSON failus glabā ārpus Git; `.gitignore` ignorē `utility-manager-*.json`.
-
-### Local Google Sheets setup
-
-Lokālai Google Sheets sinhronizācijai `.env.local` vajag OAuth datus:
-
-```env
-GOOGLE_OAUTH_CLIENT_ID=<Google OAuth client id>
-GOOGLE_OAUTH_CLIENT_SECRET=<Google OAuth client secret>
-GOOGLE_OAUTH_REFRESH_TOKEN=<Google OAuth refresh token>
-GOOGLE_SHEETS_FOLDER_ID=<Google Drive folder id>
-```
-
-`GOOGLE_SHEETS_FOLDER_ID` ir tikai mapes ID daļa no Drive URL. Piemēram, no `https://drive.google.com/drive/folders/<folder-id>?usp=drive_link` jāņem tikai `<folder-id>`.
-
-Refresh token iegūšana:
-
-1. Atver [Google OAuth Playground](https://developers.google.com/oauthplayground)
-2. Zobratiņā ieslēdz **Use your own OAuth credentials**
-3. Ievadi `GOOGLE_OAUTH_CLIENT_ID` un `GOOGLE_OAUTH_CLIENT_SECRET`
-4. Autorizē scopes:
-
-```text
-https://www.googleapis.com/auth/spreadsheets
-https://www.googleapis.com/auth/drive
-```
-
-5. Nospied **Exchange authorization code for tokens**
-6. Nokopē `refresh_token` uz `.env.local` kā `GOOGLE_OAUTH_REFRESH_TOKEN`
-
-Pēc `.env.local` izmaiņām obligāti pārstartē dev serveri, jo Next.js servera ENV tiek nolasīti startā:
-
-```bash
-npm run dev
-```
-
-Ja Google OAuth app ir **Testing** režīmā, refresh token var beigties pēc aptuveni 7 dienām. Ilgākam production lietojumam publicē OAuth app vai atjauno tokenu, kad Google sāk atgriezt `invalid_grant`.
-
-**Schema:** `supabase/migrations/` — `001`–`024`; `schema_migrations` (auto-managed by migrate script). Pēc jaunas migrācijas obligāti `npm run db:migrate`.
+**Schema:** `supabase/migrations/` — `001`–`035`; `schema_migrations` (auto-managed by migrate script). Pēc jaunas migrācijas obligāti `npm run db:migrate`.
 
 ---
 
@@ -238,9 +195,6 @@ Plūsma: **push uz `main`** → paralēli **GitHub Actions** (`gitleaks`, `npm-a
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service role key |
 | `NEXT_PUBLIC_SITE_URL` | `https://your-app.vercel.app` |
-| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN` | Optional Google Sheets sync (recommended) |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY` or `GOOGLE_SERVICE_ACCOUNT_JSON` | Optional Google Sheets service account fallback |
-| `GOOGLE_SHEETS_FOLDER_ID` | Optional Drive folder for monthly spreadsheets |
 
 4. Deploy
 5. In Supabase → Authentication → URL Configuration, add production redirect:
@@ -248,18 +202,6 @@ Plūsma: **push uz `main`** → paralēli **GitHub Actions** (`gitleaks`, `npm-a
    - Redirect: `https://your-app.vercel.app/auth/callback`
 
 Run `npm run db:migrate` from your machine against the production Supabase DB when you add new migrations.
-
-**Google Sheets production ENV:** Vercel → Project → Settings → Environment Variables. Ieteicamais variants production:
-
-```env
-GOOGLE_SHEETS_ENABLED=true
-GOOGLE_OAUTH_CLIENT_ID=<Google OAuth client id>
-GOOGLE_OAUTH_CLIENT_SECRET=<Google OAuth client secret>
-GOOGLE_OAUTH_REFRESH_TOKEN=<Google OAuth refresh token>
-GOOGLE_SHEETS_FOLDER_ID=<Google Drive folder id>
-```
-
-Pēc ENV saglabāšanas palaid Vercel **Redeploy**, lai servera funkcijas ielasa jaunos mainīgos. Ja izmanto service account fallback, Drive mapei jābūt kopīgotai ar service account e-pastu kā **Editor**; OAuth režīmā pietiek ar lietotāja piekļuvi. Admin sadaļā **Rādījumi** poga **Atjaunot Google Sheet** manuāli sinhronizē izvēlēto mēnesi; jaunie web/e-pasta iesniegumi sinhronizējas automātiski pēc saglabāšanas.
 
 **E-pasta ievākšana:** nav `vercel.json` cron — Vercel Hobby/limits bieži met kļūdu. Ir divi cron-job.org uzdevumi ar vienu `Authorization: Bearer` galveni. Pirmais sūta rādījumu atgādinājumus. Otrais ik pēc 15 minūtēm lasa iesūtni. Adrese ir admin **E-pasts** blokā „E-pasta rādījumi”. Manuāli to pašu dara poga **Ievākt datus no e-pasta**.
 
@@ -271,6 +213,12 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/ap
 
 ```bash
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/reading-reminders"
+```
+
+**Rādījumu atskaite:** admin **Iestatījumi** blokā **Atskaites nosūtīšana** norāda e-pastu, mēneša dienu un laiku. Ārējais plānotājs var izsaukt adresi katru minūti. Sistēma nosūta CSV vienu reizi mēnesī, kad Rīgas laiks ir sasniedzis norādīto mēneša dienu un laiku. Ja mēnesī šīs dienas nav, atskaite aiziet pēdējā dienā. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts, un nosūta to pašu atskaiti manuāli.
+
+```bash
+curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/readings-report"
 ```
 
 ---
@@ -299,10 +247,11 @@ app/
 │       ├── meters/          # lazy load, live search pa visiem skaitītājiem
 │       └── (workspace)/     # iestatījumi, FAQ, e-pasts, WhatsApp, integrācijas, API
 ├── api/
-│   ├── admin/               # settings, clients, meters, email/inbox, integrations, submissions/google-sheet (auth + CSRF)
+│   ├── admin/               # settings, clients, meters, email/inbox, integrations, submissions (auth + CSRF)
 │   ├── cron/
 │   │   ├── fetch-emails/         # GET — IMAP + imports (CRON_SECRET; ārējs scheduler)
-│   │   └── reading-reminders/    # GET — rādījumu atgādinājumi porcijās (CRON_SECRET)
+│   │   ├── reading-reminders/    # GET — rādījumu atgādinājumi porcijās (CRON_SECRET)
+│   │   └── readings-report/      # GET — mēneša CSV atskaite e-pastā (CRON_SECRET)
 │   └── public/
 │       ├── lookup/          # GET — klienta meklēšana serverī
 │       ├── submissions/     # POST — rādījumi (signed token, rate limit)
@@ -319,7 +268,7 @@ app/
 └── lib/
     ├── auth/
     ├── security/            # rate-limit, admin-api CSRF, audit-log, lookup-token
-    ├── utility/             # repository, google-sheets-sync, parse-meter-email, whatsapp-*, …
+    ├── utility/             # repository, parse-meter-email, whatsapp-*, …
     ├── format-date.ts
     ├── settings/
     └── supabase/
@@ -366,6 +315,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.53
+
+- **Atskaites** — iestatījumos norāda e-pastu, mēneša dienu un laiku; cron un **Sūtīt** nosūta mēneša CSV e-pastā, un var apskatīt vēstules dizainu
+- **Google Sheets** — noņemta sinhronizācija, admin poga un saistītie iestatījumi
+- **Migrācijas `033`–`035`** — noņem `google_sheet_months`, pievieno atskaites laukus un mēneša dienu
 
 ### v1.0.52
 

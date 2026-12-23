@@ -28,6 +28,9 @@ export const contactSettingsSchema = z
     readingReminderEnabled: z.boolean().optional(),
     readingReminderBatchSize: z.number().int().min(1).max(30).optional(),
     readingReminderIntervalMinutes: z.number().int().min(1).max(1440).optional(),
+    readingsReportEmail: z.union([z.string().trim().email().max(320), z.literal("")]).optional(),
+    readingsReportSendDay: z.union([z.number().int().min(1).max(31), z.null()]).optional(),
+    readingsReportSendTime: z.union([z.string().regex(/^\d{2}:\d{2}$/), z.literal("")]).optional(),
     appName: z.string().trim().min(1).max(80).optional(),
     publicSiteUrl: z.string().trim().min(1).max(300).optional(),
   })
@@ -101,10 +104,6 @@ export const utilityMeterSchema = z
 
 export const syncClientMetersSchema = z.object({
   meterIds: z.array(z.string().uuid()),
-});
-
-export const googleSheetMonthSyncSchema = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/),
 });
 
 export const attachMeterClientSchema = z.object({

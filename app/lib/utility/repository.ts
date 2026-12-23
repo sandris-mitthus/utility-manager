@@ -59,12 +59,6 @@ import {
   READING_REMINDER_DEFAULT_BATCH_SIZE,
   READING_REMINDER_DEFAULT_INTERVAL_MINUTES,
 } from "@/app/lib/utility/reading-reminder-settings";
-import {
-  isGoogleSheetsSyncConfigured,
-  syncSubmissionToGoogleSheet,
-  syncSubmissionToGoogleSheetRequired,
-  syncSubmissionToGoogleSheetSafely,
-} from "@/app/lib/utility/google-sheets-sync";
 
 type ClientRow = {
   id: string;
@@ -146,6 +140,13 @@ type ContactSettingsRow = {
   reading_reminder_interval_minutes?: number | string | null;
   reading_reminder_last_run_at?: string | null;
   reading_reminder_last_error?: string | null;
+  readings_report_email?: string | null;
+  readings_report_send_day?: number | string | null;
+  readings_report_send_time?: string | null;
+  readings_report_last_sent_at?: string | null;
+  readings_report_last_sent_month?: string | null;
+  readings_report_last_error?: string | null;
+  readings_report_sent_schedule?: string | null;
 };
 
 type SubmissionRow = {
@@ -157,11 +158,6 @@ type SubmissionRow = {
 };
 
 const SUBMISSION_SELECT_COLUMNS = "client_id, month, submitted_at, readings, sources";
-
-export type GoogleSheetMonthSyncSummary = {
-  syncedCount: number;
-  spreadsheetUrl: string | null;
-};
 
 const METER_COLUMNS_BASE =
   "id, number, type, verification_date, client_id, location, previous_reading";
@@ -195,6 +191,15 @@ const READING_REMINDER_COLUMNS = [
   "reading_reminder_last_run_at",
   "reading_reminder_last_error",
 ];
+const READINGS_REPORT_COLUMNS = [
+  "readings_report_email",
+  "readings_report_send_day",
+  "readings_report_send_time",
+  "readings_report_last_sent_at",
+  "readings_report_last_sent_month",
+  "readings_report_last_error",
+  "readings_report_sent_schedule",
+];
 const CONTACT_SETTINGS_ATTEMPTS = 5;
 const ADMIN_DATA_PAGE_SIZE = 1000;
 const TARGETED_SUBMISSION_CLIENT_LIMIT = 150;
@@ -205,6 +210,7 @@ let readingSubmissionTemplateColumnAvailable: boolean | null = null;
 let readingWindowDaysColumnAvailable: boolean | null = null;
 let whatsappColumnsAvailable: boolean | null = null;
 let readingReminderColumnsAvailable: boolean | null = null;
+let readingsReportColumnsAvailable: boolean | null = null;
 
 function isMissingBaselineColumnError(message: string | undefined): boolean {
   if (!message) {
@@ -233,6 +239,24 @@ function isMissingWhatsappColumnError(message: string | undefined): boolean {
 
 function isMissingReadingReminderColumnError(message: string | undefined): boolean {
   return READING_REMINDER_COLUMNS.some((column) => isMissingColumnError(message, column));
+}
+
+function isMissingReadingsReportColumnError(message: string | undefined): boolean {
+  return READINGS_REPORT_COLUMNS.some((column) => isMissingColumnError(message, column));
+}
+
+function normalizeReportTime(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  const match = trimmed.match(/^(\d{2}):(\d{2})/);
+  return match ? `${match[1]}:${match[2]}` : "";
+}
+
+function normalizeReportDay(value: number | string | null | undefined): number | null {
+  const day = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isInteger(day) || day < 1 || day > 31) {
+    return null;
+  }
+  return day;
 }
 
 function hasCustomReadingSubmissionTemplate(value: string | undefined): boolean {
@@ -265,6 +289,10 @@ function buildContactSettingsColumns(includeAdminFields: boolean): string {
     columns.push(...READING_REMINDER_COLUMNS);
   }
 
+  if (includeAdminFields && readingsReportColumnsAvailable !== false) {
+    columns.push(...READINGS_REPORT_COLUMNS);
+  }
+
   return columns.join(", ");
 }
 
@@ -283,6 +311,10 @@ function markOptionalContactSettingsColumnsAvailable() {
 
   if (readingReminderColumnsAvailable === null) {
     readingReminderColumnsAvailable = true;
+  }
+
+  if (readingsReportColumnsAvailable === null) {
+    readingsReportColumnsAvailable = true;
   }
 }
 
@@ -311,6 +343,11 @@ function markMissingOptionalContactSettingsColumn(message: string | undefined): 
 
   if (readingReminderColumnsAvailable !== false && isMissingReadingReminderColumnError(message)) {
     readingReminderColumnsAvailable = false;
+    return true;
+  }
+
+  if (readingsReportColumnsAvailable !== false && isMissingReadingsReportColumnError(message)) {
+    readingsReportColumnsAvailable = false;
     return true;
   }
 
@@ -432,6 +469,12 @@ function mapAdminSettings(row: ContactSettingsRow): AdminContactSettings {
     ),
     readingReminderLastRunAt: row.reading_reminder_last_run_at ?? null,
     readingReminderLastError: row.reading_reminder_last_error?.trim() ?? "",
+    readingsReportEmail: row.readings_report_email?.trim() ?? "",
+    readingsReportSendDay: normalizeReportDay(row.readings_report_send_day),
+    readingsReportSendTime: normalizeReportTime(row.readings_report_send_time),
+    readingsReportLastSentAt: row.readings_report_last_sent_at ?? null,
+    readingsReportLastSentMonth: row.readings_report_last_sent_month?.trim() ?? "",
+    readingsReportLastError: row.readings_report_last_error?.trim() ?? "",
   };
 }
 
@@ -573,84 +616,6 @@ function sourcesForReadings(
     next[meterId] = source;
   }
   return next;
-}
-
-async function syncReadingsSubmissionToGoogleSheet(
-  supabase: ReturnType<typeof createAdminClient>,
-  clientId: string,
-  month: string,
-  readings: Record<string, number>,
-  previousReadings: Record<string, number>,
-  submittedAt: string,
-  validatedSubmission?: {
-    client: UtilityClient;
-    meters: UtilityMeter[];
-  },
-  required = false,
-): Promise<void> {
-  if (!isGoogleSheetsSyncConfigured()) {
-    if (required) {
-      throw new Error("Google Sheets nav konfigurēts servera vidē.");
-    }
-    return;
-  }
-
-  try {
-    const syncSubmission = required
-      ? syncSubmissionToGoogleSheetRequired
-      : syncSubmissionToGoogleSheetSafely;
-
-    if (validatedSubmission) {
-      await syncSubmission(supabase, {
-        month,
-        submittedAt,
-        client: validatedSubmission.client,
-        meters: validatedSubmission.meters,
-        readings,
-        previousReadings,
-      });
-      return;
-    }
-
-    const [clientResult, meterRows] = await Promise.all([
-      supabase
-        .from("clients")
-        .select(CLIENT_SELECT_COLUMNS)
-        .eq("id", clientId)
-        .maybeSingle(),
-      queryMeterRows(supabase, async (columns) =>
-        supabase.from("meters").select(columns).eq("client_id", clientId),
-      ),
-    ]);
-
-    if (clientResult.error) {
-      throw new Error(clientResult.error.message);
-    }
-
-    if (!clientResult.data) {
-      throw new Error("Klients nav atrasts Google Sheets sinhronizācijai.");
-    }
-
-    const meters = meterRows.map(mapMeter);
-    const clientRow = clientResult.data as ClientRow;
-
-    await syncSubmission(supabase, {
-      month,
-      submittedAt,
-      client: mapClientRow(
-        clientRow,
-        meters.map((meter) => meter.id),
-      ),
-      meters,
-      readings,
-      previousReadings,
-    });
-  } catch (error) {
-    console.error("Google Sheets submission preparation failed:", error);
-    if (required) {
-      throw error;
-    }
-  }
 }
 
 async function updateMeterPreviousReadings(
@@ -1818,54 +1783,10 @@ export async function loadUtilityAdminState(submissionsMonth = getCurrentMonthKe
   };
 }
 
-export async function syncGoogleSheetMonthInDb(month: string): Promise<GoogleSheetMonthSyncSummary> {
-  if (!isGoogleSheetsSyncConfigured()) {
-    throw new Error("Google Sheets nav konfigurēts servera vidē.");
-  }
-
-  const supabase = createAdminClient();
-  const { clients, meters } = await loadClientsAndMeters(supabase);
-  const monthSubmissions = await loadSubmissionsForMonth(supabase, month, meters);
-  const clientById = new Map(clients.map((client) => [client.id, client]));
-  const metersByClientId = new Map<string, UtilityMeter[]>();
-  for (const meter of meters) {
-    const current = metersByClientId.get(meter.clientId) ?? [];
-    current.push(meter);
-    metersByClientId.set(meter.clientId, current);
-  }
-  let spreadsheetUrl: string | null = null;
-
-  for (const submission of monthSubmissions) {
-    const client = clientById.get(submission.clientId);
-    if (!client) {
-      continue;
-    }
-
-    const clientMeters = metersByClientId.get(client.id) ?? [];
-    const result = await syncSubmissionToGoogleSheet(supabase, {
-      month: submission.month,
-      submittedAt: submission.submittedAt,
-      client,
-      meters: clientMeters,
-      readings: submission.readings,
-      previousReadings: submission.previousReadings ?? {},
-    });
-
-    if (result?.spreadsheetUrl) {
-      spreadsheetUrl = result.spreadsheetUrl;
-    }
-  }
-
-  return {
-    syncedCount: monthSubmissions.length,
-    spreadsheetUrl,
-  };
-}
-
 function buildContactSettingsUpdatePayload(
   settings: ContactSettingsUpdate,
-): Record<string, string | number | boolean> {
-  const payload: Record<string, string | number | boolean> = {};
+): Record<string, string | number | boolean | null> {
+  const payload: Record<string, string | number | boolean | null> = {};
 
   if (settings.email !== undefined) {
     payload.email = settings.email;
@@ -1989,6 +1910,38 @@ function buildContactSettingsUpdatePayload(
     }
   }
 
+  const updatesReadingsReport =
+    settings.readingsReportEmail !== undefined ||
+    settings.readingsReportSendDay !== undefined ||
+    settings.readingsReportSendTime !== undefined;
+
+  if (updatesReadingsReport) {
+    if (readingsReportColumnsAvailable === false) {
+      throw new Error(
+        "Atskaites nosūtīšana vēl nav datubāzē. Palaidiet migrācijas 034_readings_report_email.sql un 035_readings_report_send_day.sql un mēģiniet vēlreiz.",
+      );
+    }
+
+    if (settings.readingsReportEmail !== undefined) {
+      payload.readings_report_email = settings.readingsReportEmail.trim();
+    }
+
+    if (settings.readingsReportSendDay !== undefined) {
+      payload.readings_report_send_day = normalizeReportDay(settings.readingsReportSendDay);
+    }
+
+    if (settings.readingsReportSendTime !== undefined) {
+      payload.readings_report_send_time = settings.readingsReportSendTime.trim() || null;
+    }
+
+    if (
+      settings.readingsReportSendDay !== undefined ||
+      settings.readingsReportSendTime !== undefined
+    ) {
+      payload.readings_report_sent_schedule = "";
+    }
+  }
+
   if (Object.keys(payload).length === 0) {
     throw new Error("Nav ko saglabāt.");
   }
@@ -2002,9 +1955,32 @@ export async function updateContactSettings(
   const supabase = createAdminClient();
 
   for (let attempt = 0; attempt < CONTACT_SETTINGS_ATTEMPTS; attempt += 1) {
+    const payload = buildContactSettingsUpdatePayload(settings);
+    if (
+      payload.readings_report_sent_schedule === "" &&
+      (settings.readingsReportSendDay !== undefined ||
+        settings.readingsReportSendTime !== undefined)
+    ) {
+      const current = await loadAdminSettings();
+      const nextDay =
+        settings.readingsReportSendDay !== undefined
+          ? normalizeReportDay(settings.readingsReportSendDay)
+          : current.readingsReportSendDay;
+      const nextTime =
+        settings.readingsReportSendTime !== undefined
+          ? normalizeReportTime(settings.readingsReportSendTime)
+          : current.readingsReportSendTime;
+      if (
+        nextDay === current.readingsReportSendDay &&
+        nextTime === current.readingsReportSendTime
+      ) {
+        delete payload.readings_report_sent_schedule;
+      }
+    }
+
     const update = await supabase
       .from("contact_settings")
-      .update(buildContactSettingsUpdatePayload(settings))
+      .update(payload)
       .eq("id", 1)
       .select(buildContactSettingsColumns(true))
       .single();
@@ -2027,11 +2003,6 @@ export async function submitReadingsInDb(
   month: string,
   readings: Record<string, number>,
   previousReadings: Record<string, number>,
-  validatedSubmission?: {
-    client: UtilityClient;
-    meters: UtilityMeter[];
-  },
-  requireGoogleSheetSync = false,
   source: ReadingSource = "web",
 ): Promise<void> {
   const supabase = createAdminClient();
@@ -2048,8 +2019,7 @@ export async function submitReadingsInDb(
     throw new Error(existingError.message);
   }
 
-  let sheetReadings = readings;
-  let sheetPreviousReadings = previousReadingsForSubmitted(readings, previousReadings);
+  const storedPreviousReadings = previousReadingsForSubmitted(readings, previousReadings);
   const appliedReadings: Record<string, number> = {};
 
   if (existing) {
@@ -2077,9 +2047,6 @@ export async function submitReadingsInDb(
     if (Object.keys(appliedReadings).length === 0) {
       throw new Error("Rādījumi šim mēnesim jau ir iesniegti.");
     }
-
-    sheetReadings = mergedValues;
-    sheetPreviousReadings = mergedPrevious;
 
     const { error: updateError } = await supabase
       .from("readings_submissions")
@@ -2111,7 +2078,7 @@ export async function submitReadingsInDb(
       submitted_at: submittedAt,
       readings: {
         values: appliedReadings,
-        previous: sheetPreviousReadings,
+        previous: storedPreviousReadings,
       },
       sources: sourcesForReadings(appliedReadings, source),
     });
@@ -2130,40 +2097,28 @@ export async function submitReadingsInDb(
 
   try {
     await updateMeterPreviousReadings(supabase, clientId, appliedReadings);
-    await syncReadingsSubmissionToGoogleSheet(
-      supabase,
-      clientId,
-      month,
-      sheetReadings,
-      sheetPreviousReadings,
-      submittedAt,
-      validatedSubmission,
-      requireGoogleSheetSync,
-    );
     invalidateAdminSubmissionBoardCache(month);
   } catch (error) {
     invalidateAdminSubmissionBoardCache(month);
-    if (requireGoogleSheetSync) {
-      try {
-        if (existing) {
-          const { error: restoreError } = await supabase
-            .from("readings_submissions")
-            .update({
-              readings: existing.readings,
-              sources: existing.sources ?? {},
-              submitted_at: existing.submitted_at,
-            })
-            .eq("id", existing.id);
-          if (restoreError) {
-            throw new Error(restoreError.message);
-          }
-          await restoreMeterPreviousReadings(supabase, clientId, rollbackPrevious);
-        } else {
-          await rollbackSubmittedReadings(supabase, clientId, month, rollbackPrevious);
+    try {
+      if (existing) {
+        const { error: restoreError } = await supabase
+          .from("readings_submissions")
+          .update({
+            readings: existing.readings,
+            sources: existing.sources ?? {},
+            submitted_at: existing.submitted_at,
+          })
+          .eq("id", existing.id);
+        if (restoreError) {
+          throw new Error(restoreError.message);
         }
-      } catch (rollbackError) {
-        console.error("Failed to roll back readings after Google Sheets sync failure:", rollbackError);
+        await restoreMeterPreviousReadings(supabase, clientId, rollbackPrevious);
+      } else {
+        await rollbackSubmittedReadings(supabase, clientId, month, rollbackPrevious);
       }
+    } catch (rollbackError) {
+      console.error("Failed to roll back readings after meter update failure:", rollbackError);
     }
     throw error;
   }
@@ -2178,8 +2133,6 @@ export async function upsertEmailReadingsInDb(
 ): Promise<"created" | "merged"> {
   const supabase = createAdminClient();
   const submittedAt = new Date().toISOString();
-  let sheetReadings = readings;
-  let sheetPreviousReadings = previousReadings;
 
   const { data: existing, error: existingError } = await supabase
     .from("readings_submissions")
@@ -2202,8 +2155,6 @@ export async function upsertEmailReadingsInDb(
 
     const mergedValues = { ...currentValues, ...readings };
     const mergedPrevious = { ...currentPrevious, ...previousReadings };
-    sheetReadings = mergedValues;
-    sheetPreviousReadings = mergedPrevious;
 
     const { error: updateError } = await supabase
       .from("readings_submissions")
@@ -2248,15 +2199,6 @@ export async function upsertEmailReadingsInDb(
       throw new Error(meterError.message);
     }
   }
-
-  await syncReadingsSubmissionToGoogleSheet(
-    supabase,
-    clientId,
-    month,
-    sheetReadings,
-    sheetPreviousReadings,
-    submittedAt,
-  );
 
   invalidateAdminSubmissionBoardCache(month);
   return existing ? "merged" : "created";

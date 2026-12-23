@@ -122,8 +122,6 @@ export async function submitReadingForAgent(clientNumber: string, meterNumber: s
     validation.month,
     validation.readings,
     { [meter.id]: meter.previousReading },
-    { client: validation.client, meters: validation.meters },
-    true,
     "phone",
   );
   return { ok: true, message: "Rādījums saglabāts.", month: validation.month, client: validation.client, meter, reading: accepted };

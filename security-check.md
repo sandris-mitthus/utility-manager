@@ -21,7 +21,7 @@
 | Rate limiting | ⚠️ In-process (viena instance) |
 | HTTP drošības galvenes | ✅ CSP bez production `unsafe-inline` skriptiem, HSTS, X-Frame-Options, u.c. |
 | Edge auth `/api/admin` | ✅ `proxy.ts` agrīns 401 |
-| Admin/system audit log | ✅ `admin_audit_log`, arī public submit / Google sync incidenti bez sensitīviem datiem |
+| Admin/system audit log | ✅ `admin_audit_log`, arī public submit incidenti bez sensitīviem datiem |
 | CI (push) | ✅ + CSRF, RLS 008, audit log, public lookup smoke |
 | Dependabot | ✅ |
 | `npm audit` (high+) | ✅ 0 vulnerabilities |
@@ -35,7 +35,7 @@
 - ✅ Admin API route faili joprojām izmanto `requireAdminRead` / `requireAdminWrite`.
 - ✅ Admin mutācijām ir admin-bound `X-Utility-Manager-CSRF` HMAC tokens ar TTL un `timingSafeEqual`.
 - ✅ Production CSP skriptiem vairs neiekļauj `unsafe-inline`; `style-src` to vēl saglabā Next/Tailwind runtime vajadzībām.
-- ✅ Public submit / Google sync incidenti tiek auditēti ar minimāliem metadatiem un drošu `errorCode`, nevis raw kļūdas tekstu.
+- ✅ Public submit incidenti tiek auditēti ar minimāliem metadatiem un drošu `errorCode`, nevis raw kļūdas tekstu.
 - ✅ `contact_settings`, `readings_submissions` un `admin_audit_log` migrācijās ir deny RLS policy `anon` / `authenticated` lomām.
 - ✅ `npm audit --audit-level=high`: 0 ievainojamību.
 - ⚠️ Atlikušie riski nav mainījušies: in-process rate limiter, service role atslēgas operatīvā rotācija, nav server-side persisted CSRF nonce.
@@ -83,10 +83,10 @@
 
 | # | Statuss | Problēma | Risinājums |
 |---|---------|----------|------------|
-| L1–L7 | ✅ | googleapis, Dependabot, demo, OAuth, audit, seed, migrācijas | Ieviests |
+| L1–L7 | ✅ | Dependabot, demo, OAuth, audit, seed, migrācijas | Ieviests |
 | L8 | ✅ | CI neassertē CSRF/RLS 008 | `ci.yml` smoke job |
 | L9 | ✅ | Production CSP atļauj inline skriptus | `script-src`/`script-src-elem` bez `unsafe-inline` production režīmā |
-| L10 | ✅ | Public submit / Google sync incidenti nav strukturēti auditēti | `writeSystemAuditLog()` ar minimāliem metadatiem |
+| L10 | ✅ | Public submit incidenti nav strukturēti auditēti | `writeSystemAuditLog()` ar minimāliem metadatiem |
 
 ---
 

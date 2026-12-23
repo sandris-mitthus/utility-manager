@@ -20,7 +20,7 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["nodemailer", "imapflow", "mailparser", "googleapis"],
+  serverExternalPackages: ["nodemailer", "imapflow", "mailparser"],
   async headers() {
     return [
       {

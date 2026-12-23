@@ -42,11 +42,23 @@ function notificationText(input: SubmissionNotificationInput): { subject: string
 
 type ResendCredentials = { fromEmail: string; apiKey: string; replyToEmail: string };
 
+type ResendAttachment = {
+  filename: string;
+  content: string;
+};
+
 type ResendMessage = {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  attachments?: ResendAttachment[];
+};
+
+export type EmailAttachment = {
+  filename: string;
+  content: string;
+  contentType?: string;
 };
 
 function formatClientFrom(fromEmail: string, appName: string): string {
@@ -98,6 +110,7 @@ async function postResendEmail(credentials: ResendCredentials, message: ResendMe
       subject: message.subject,
       text: message.text,
       ...(message.html ? { html: message.html } : {}),
+      ...(message.attachments?.length ? { attachments: message.attachments } : {}),
     }),
   });
 
@@ -180,5 +193,72 @@ export async function sendSubmissionNotificationEmail(
     to: input.to,
     subject: message.subject,
     text: message.text,
+  });
+}
+
+export async function sendEmailWithAttachments(input: {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments: EmailAttachment[];
+}): Promise<void> {
+  const resend = await getResendCredentials().catch(() => null);
+  if (resend) {
+    await postResendEmail(
+      { ...resend, fromEmail: await resolveFromAddress(resend.fromEmail) },
+      {
+        to: input.to,
+        subject: input.subject,
+        text: input.text,
+        ...(input.html ? { html: input.html } : {}),
+        attachments: input.attachments.map((attachment) => ({
+          filename: attachment.filename,
+          content: Buffer.from(attachment.content, "utf8").toString("base64"),
+        })),
+      },
+    );
+    return;
+  }
+
+  const host = process.env.CONTACT_SMTP_HOST?.trim();
+  if (!host) {
+    throw new Error("E-pasta sūtīšana nav konfigurēta. Ieslēdziet Resend vai SMTP.");
+  }
+
+  let password = process.env.CONTACT_EMAIL_PASSWORD?.trim() || "";
+  let fromEmail = process.env.CONTACT_SMTP_USER?.trim() || "";
+  if (!password || !fromEmail) {
+    const credentials = await loadContactEmailCredentials();
+    password = password || credentials.password || "";
+    fromEmail = fromEmail || credentials.email;
+  }
+
+  if (!password || !fromEmail) {
+    throw new Error("E-pasta sūtīšana nav konfigurēta. Ieslēdziet Resend vai SMTP.");
+  }
+
+  const { createTransport } = await import("nodemailer");
+  const transport = createTransport({
+    host,
+    port: getSmtpPort(),
+    secure: getSmtpPort() === 465,
+    auth: {
+      user: getSmtpUser(fromEmail),
+      pass: password,
+    },
+  });
+
+  await transport.sendMail({
+    from: fromEmail,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    ...(input.html ? { html: input.html } : {}),
+    attachments: input.attachments.map((attachment) => ({
+      filename: attachment.filename,
+      content: attachment.content,
+      contentType: attachment.contentType || "text/csv; charset=utf-8",
+    })),
   });
 }

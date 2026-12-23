@@ -11,6 +11,15 @@ import {
 import { contactSettingsSchema } from "@/app/lib/utility/schemas";
 import { loadAdminSettings, updateContactSettings } from "@/app/lib/utility/repository";
 import { PUBLIC_CONTACT_SETTINGS_CACHE_TAG } from "@/app/lib/utility/public-settings-cache";
+import { ZodError } from "zod";
+
+function settingsErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ZodError) {
+    return error.issues[0]?.message || fallback;
+  }
+
+  return error instanceof Error ? error.message : fallback;
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminRead(request);
@@ -25,7 +34,7 @@ export async function GET(request: NextRequest) {
     return Response.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Neizdevās ielādēt iestatījumus.",
+        message: settingsErrorMessage(error, "Neizdevās ielādēt iestatījumus."),
       },
       { status: 500 },
     );
@@ -68,7 +77,7 @@ export async function PATCH(request: NextRequest) {
     return Response.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Neizdevās saglabāt iestatījumus.",
+        message: settingsErrorMessage(error, "Neizdevās saglabāt iestatījumus."),
       },
       { status: 400 },
     );
