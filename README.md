@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.53` (see [Changelog](#changelog))
+**Current version:** `1.0.54` (see [Changelog](#changelog))
 
 ---
 
@@ -29,7 +29,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 2. **E-pasts** — cron-job.org ik pēc 15 minūtēm izsauc `GET /api/cron/fetch-emails`, ievāc nelasītos e-pastus (IMAP), parsē tekstu (Limbažu formāti), piesaista skaitītājiem un **automātiski pievieno** sadaļai „Rādījumi” (`readings_submissions`). Atbildes rinda `Klienta adrese:` palīdz atpazīt objektu un netiek uzskatīta par rādījumu. Adrese un Authorization galvene ir admin **E-pasts** blokā „E-pasta rādījumi”. Konta adrese, parole un IMAP serveris ir tajā pašā sadaļā. Abi veidi dalās vienu mēneša ierakstu — pēc importa web forma rāda „jau iesniegti” līdz nākamajam kalendārajam mēnesim.
 3. **Telefona aģents** — AI Receptionist aģents zvanā pajautā klienta numuru, atrod klientu un pa vienam pieņem skaitītāju rādījumus (`GET`/`POST /api/agent`, Bearer atslēga). Rādījumi iziet tās pašas pārbaudes kā web formā, un pēc tiem aiziet tie paši paziņojumi. Adrese, atslēga, ieslēgšana un jaunas atslēgas ģenerēšana ir sadaļā `/admin/api`.
 4. **Atgādinājumi** — kad rādījumu periods ir atvērts, sistēma sūta katram līguma numuram savu e-pastu. Atbildes tekstā ir klienta numurs, adrese un skaitītāji; ja līgumam ir vairākas adreses, skaitītāji ir grupēti pa adresēm. Porciju un intervālu nosaka admin **E-pasts** sadaļā. Ārējais plānotājs izsauc `GET /api/cron/reading-reminders`.
-5. **Atskaites** — iestatījumos norāda e-pastu, mēneša dienu un laiku, un ar **Apskatīt dizainu** var redzēt sūtāmās vēstules HTML. Ārējais plānotājs izsauc `GET /api/cron/readings-report` un katru mēnesi norādītajā Rīgas dienā un laikā nosūta tā mēneša CSV. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts; tā nosūta to pašu atskaiti manuāli un rāda pēdējās nosūtīšanas laiku.
+5. **Atskaites** — iestatījumos norāda e-pastu, mēneša dienu un laiku, un ar **Apskatīt dizainu** var redzēt sūtāmās vēstules HTML. Ārējais plānotājs izsauc `GET /api/cron/readings-report` un nosūta CSV tikai norādītajā Rīgas dienā, sākot no norādītā laika. Ja diena šajā mēnesī jau ir pagājusi, gaida nākamo mēnesi. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts; tā nosūta to pašu atskaiti manuāli un rāda pēdējās nosūtīšanas laiku.
 
 ### WhatsApp Business (rezerves kanāls)
 
@@ -215,7 +215,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/ap
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/reading-reminders"
 ```
 
-**Rādījumu atskaite:** admin **Iestatījumi** blokā **Atskaites nosūtīšana** norāda e-pastu, mēneša dienu un laiku. Ārējais plānotājs var izsaukt adresi katru minūti. Sistēma nosūta CSV vienu reizi mēnesī, kad Rīgas laiks ir sasniedzis norādīto mēneša dienu un laiku. Ja mēnesī šīs dienas nav, atskaite aiziet pēdējā dienā. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts, un nosūta to pašu atskaiti manuāli.
+**Rādījumu atskaite:** admin **Iestatījumi** blokā **Atskaites nosūtīšana** norāda e-pastu, mēneša dienu un laiku. Ārējais plānotājs var izsaukt adresi katru minūti. Sistēma nosūta CSV tikai norādītajā Rīgas dienā, sākot no norādītā laika. Ja diena šajā mēnesī jau ir pagājusi, gaida nākamo mēnesi. Ja mēnesī šīs dienas nav, atskaite aiziet pēdējā dienā. `/admin/submissions` poga **Sūtīt** rādās tikai tad, ja iestatījumos ir atskaites e-pasts, un nosūta to pašu atskaiti manuāli.
 
 ```bash
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/readings-report"
@@ -315,6 +315,10 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.54
+
+- **Atskaites grafiks** — CSV aiziet tikai norādītajā mēneša dienā, sākot no norādītā laika; ja diena jau ir pagājusi, cron gaida nākamo mēnesi
 
 ### v1.0.53
 

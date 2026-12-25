@@ -314,8 +314,9 @@ export function AdminReadingsReportCard() {
       <div>
         <h2 className="text-base font-semibold text-zinc-900">Atskaites nosūtīšana</h2>
         <p className="mt-1 text-sm text-zinc-500">
-          Katru mēnesi norādītajā mēneša dienā un laikā sistēma nosūta šī mēneša rādījumu CSV
-          failu uz šo e-pastu. Diena un laiks ir pēc Rīgas laika. Ja mēnesī šīs dienas nav,
+          Katru mēnesi tikai norādītajā dienā, sākot no norādītā laika, sistēma nosūta šī mēneša
+          rādījumu CSV failu uz šo e-pastu. Diena un laiks ir pēc Rīgas laika. Ja šī diena šajā
+          mēnesī jau ir pagājusi, nākamā atskaite aiziet nākamajā mēnesī. Ja mēnesī šīs dienas nav,
           atskaite aiziet mēneša pēdējā dienā. Vēstule izmanto to pašu vizuālo dizainu, ko var
           apskatīt šeit.
         </p>
@@ -455,8 +456,8 @@ export function AdminReadingsReportCard() {
         )}
         <p className="text-xs text-zinc-500">
           cron-job.org izveido uzdevumu ar šo adresi. Grafiks: katru minūti. Metode: GET. Atskaite
-          aiziet vienu reizi mēnesī norādītajā mēneša dienā un laikā. Ja dienu vai laiku nomaina,
-          cron var nosūtīt vēlreiz.
+          aiziet tikai norādītajā mēneša dienā, sākot no norādītā laika. Ja diena jau ir pagājusi,
+          cron gaida nākamo mēnesi.
         </p>
         {status?.lastError ? <p className="text-sm text-red-600">{status.lastError}</p> : null}
       </div>

@@ -107,13 +107,7 @@ function isMonthlyScheduleReached(
   sendTime: string,
 ): boolean {
   const targetDay = scheduledDayForMonth(sendDay, now.year, now.month);
-  if (now.day > targetDay) {
-    return true;
-  }
-  if (now.day < targetDay) {
-    return false;
-  }
-  return now.time >= sendTime;
+  return now.day === targetDay && now.time >= sendTime;
 }
 
 function isValidEmail(value: string): boolean {
