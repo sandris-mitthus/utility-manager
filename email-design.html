@@ -61,9 +61,9 @@
                       Atbildiet ar šo tekstu
                     </td>
                     <td align="right" valign="middle">
-                      <button type="button" id="copy-readings" style="display:inline-block;cursor:pointer;border:1px solid #d4d4d8;border-radius:8px;background-color:#ffffff;padding:6px 10px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;font-weight:500;line-height:1;color:#3f3f46;">
+                      <a id="copy-readings" href="https://skaititajilimbazusiltums.lv/r/TOKEN/copy" target="_blank" rel="noopener noreferrer" style="display:inline-block;cursor:pointer;border:1px solid #d4d4d8;border-radius:8px;background-color:#ffffff;padding:6px 10px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;font-weight:500;line-height:1;color:#3f3f46;text-decoration:none;">
                         <span id="copy-readings-label">Kopēt</span>
-                      </button>
+                      </a>
                     </td>
                   </tr>
                 </table>
@@ -120,7 +120,7 @@
     </table>
     <script>
       (function () {
-        var button = document.getElementById("copy-readings");
+        var control = document.getElementById("copy-readings");
         var label = document.getElementById("copy-readings-label");
         var text = [
           "Klienta numurs: KLIENTA NUMURS",
@@ -158,17 +158,28 @@
           return copied;
         }
 
-        button.addEventListener("click", function () {
-          if (navigator.clipboard && window.isSecureContext) {
-            navigator.clipboard.writeText(text).then(markCopied).catch(function () {
-              if (copyWithTextarea()) {
-                markCopied();
-              }
-            });
+        if (!control || !label) return;
+
+        function openCopyPage() {
+          var href = control.getAttribute("href");
+          if (href && href !== "#") {
+            window.open(href, control.getAttribute("target") || "_self");
+          }
+        }
+
+        control.addEventListener("click", function (event) {
+          if (copyWithTextarea()) {
+            event.preventDefault();
+            markCopied();
             return;
           }
-          if (copyWithTextarea()) {
-            markCopied();
+          if (navigator.clipboard && window.isSecureContext) {
+            event.preventDefault();
+            navigator.clipboard.writeText(text).then(markCopied).catch(openCopyPage);
+            return;
+          }
+          if (control.tagName !== "A") {
+            event.preventDefault();
           }
         });
       })();

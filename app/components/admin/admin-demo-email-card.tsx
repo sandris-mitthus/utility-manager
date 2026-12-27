@@ -166,7 +166,12 @@ function DemoEmailPreviewModal({
             label.textContent = "Kopēt";
           }
         }, 2000);
-      }).catch(() => undefined);
+      }).catch(() => {
+        const href = button.getAttribute("href");
+        if (href && href !== "#") {
+          window.open(href, "_blank", "noopener,noreferrer");
+        }
+      });
     });
   }
 
@@ -203,6 +208,7 @@ function DemoEmailPreviewModal({
           <iframe
             title="E-pasta HTML priekšskatījums"
             sandbox="allow-scripts allow-same-origin"
+            allow="clipboard-write"
             srcDoc={preview.html}
             onLoad={onPreviewLoad}
             className="h-full w-full rounded-lg border border-zinc-200 bg-zinc-100"

@@ -6,3 +6,7 @@ export function buildClientReadingUrl(publicToken: string, origin?: string): str
 
   return `${base}/r/${encodeURIComponent(publicToken)}`;
 }
+
+export function buildClientReadingCopyUrl(publicToken: string, origin?: string): string {
+  return `${buildClientReadingUrl(publicToken, origin)}/copy`;
+}

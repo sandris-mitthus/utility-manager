@@ -1,5 +1,5 @@
 import { getPublicSiteOrigin } from "@/app/lib/settings/repository";
-import { buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
+import { buildClientReadingCopyUrl, buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
 import { groupMetersForReadingForm, METER_TYPE_LABELS } from "@/app/lib/utility/helpers";
 import type { UtilityClient, UtilityMeter } from "@/app/lib/utility/types";
 
@@ -172,10 +172,10 @@ function exampleCellHtml(lines: string[]): string {
 
 function copyScript(replyText: string): string {
   return `(function () {
-        var button = document.getElementById("copy-readings");
+        var control = document.getElementById("copy-readings");
         var label = document.getElementById("copy-readings-label");
         var text = ${JSON.stringify(replyText)};
-        if (!button || !label) return;
+        if (!control || !label) return;
 
         function markCopied() {
           label.textContent = "Nokopēts";
@@ -204,15 +204,27 @@ function copyScript(replyText: string): string {
           return copied;
         }
 
-        button.addEventListener("click", function (event) {
-          event.preventDefault();
+        function openCopyPage() {
+          var href = control.getAttribute("href");
+          if (href && href !== "#") {
+            window.open(href, control.getAttribute("target") || "_self");
+          }
+        }
+
+        control.addEventListener("click", function (event) {
           event.stopPropagation();
           if (copyWithTextarea()) {
+            event.preventDefault();
             markCopied();
             return;
           }
           if (navigator.clipboard && window.isSecureContext) {
-            navigator.clipboard.writeText(text).then(markCopied).catch(function () {});
+            event.preventDefault();
+            navigator.clipboard.writeText(text).then(markCopied).catch(openCopyPage);
+            return;
+          }
+          if (control.tagName !== "A") {
+            event.preventDefault();
           }
         });
       })();`;
@@ -241,6 +253,18 @@ function plainText(lines: string[], readingUrl: string): string {
   ].join("\n");
 }
 
+export function buildClientReplyTextFromTemplate(
+  templateHtml: string,
+  input: ClientReadingEmailInput,
+): string {
+  return personalizeDesignLines(
+    readDesignReplyLines(templateHtml),
+    input.client.clientNumber.trim(),
+    input.meters,
+    input.client.address,
+  ).join("\n");
+}
+
 /** Ievieto klienta datus saskaņotajā email-design.html, nemainot pārējo dizainu. */
 export async function applyClientToEmailDesign(
   templateHtml: string,
@@ -255,9 +279,9 @@ export async function applyClientToEmailDesign(
   );
   const replyText = lines.join("\n");
   const siteOrigin = await getPublicSiteOrigin();
-  const readingUrl = input.client.publicToken.trim()
-    ? buildClientReadingUrl(input.client.publicToken.trim(), siteOrigin)
-    : "";
+  const publicToken = input.client.publicToken.trim();
+  const readingUrl = publicToken ? buildClientReadingUrl(publicToken, siteOrigin) : "";
+  const copyUrl = publicToken ? buildClientReadingCopyUrl(publicToken, siteOrigin) : "";
 
   const cellPattern = /(<td id="readings-template"[^>]*>)[\s\S]*?(<\/td>)/;
   if (!cellPattern.test(templateHtml)) {
@@ -278,6 +302,17 @@ export async function applyClientToEmailDesign(
     html = html.replace(
       /(<a id="open-readings"[^>]*href=")[^"]*(")/,
       `$1${escapeHtml(readingUrl)}$2`,
+    );
+  }
+
+  if (copyUrl) {
+    if (!/<a id="copy-readings"[^>]*href="/.test(html)) {
+      throw new Error("email-design.html nav kopēšanas saites.");
+    }
+
+    html = html.replace(
+      /(<a id="copy-readings"[^>]*href=")[^"]*(")/,
+      `$1${escapeHtml(copyUrl)}$2`,
     );
   }
 
