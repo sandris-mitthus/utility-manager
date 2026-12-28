@@ -204,20 +204,29 @@ function looksLikeMeterNumber(value: string | undefined): boolean {
   }
 
   const normalized = normalizeMeterNumber(value);
-  return normalized.length >= 3 && /[0-9]/.test(normalized) && /^[A-Z0-9-]+$/.test(normalized);
+  return normalized.length >= 3 && /[0-9]/.test(normalized) && /^[\p{L}\d./_-]+$/u.test(normalized);
 }
 
 function findMeterByNumber(
   reading: ParsedEmailReading,
   meters: UtilityMeter[],
 ): UtilityMeter | null {
+  // Precīzs numurs vienmēr uzvar, arī ja tajā ir "/", "." vai nav neviena cipara.
+  for (const candidate of [reading.meterNumber, reading.label]) {
+    const target = candidate ? normalizeMeterNumber(candidate) : "";
+    const exact = target
+      ? meters.find((meter) => normalizeMeterNumber(meter.number) === target)
+      : undefined;
+    if (exact) {
+      return exact;
+    }
+  }
+
   const candidates = [reading.meterNumber, reading.label].filter(looksLikeMeterNumber);
 
   for (const candidate of candidates) {
     const target = normalizeMeterNumber(candidate!);
-    const match =
-      meters.find((meter) => normalizeMeterNumber(meter.number) === target) ??
-      meters.find((meter) => normalizeMeterNumber(meter.number).includes(target));
+    const match = meters.find((meter) => normalizeMeterNumber(meter.number).includes(target));
     if (match) {
       return match;
     }

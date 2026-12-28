@@ -15,7 +15,7 @@ import {
   tableClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput, PasswordInput } from "@/app/components/ui/icon-input";
-import { IconCheck, IconCopy, IconEye, IconHash, IconLink, IconMail, IconRefresh, IconSave, IconSpinner, IconTrash } from "@/app/components/ui/icons";
+import { IconCheck, IconCopy, IconEye, IconHash, IconLink, IconMail, IconRefresh, IconSave, IconSend, IconSpinner, IconTrash } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { EmailBodySideModal } from "@/app/components/admin/email-body-side-modal";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
@@ -28,7 +28,12 @@ import {
   formatMatchedReadingSummary,
 } from "@/app/lib/utility/match-parsed-email-readings";
 import type { EmailFetchState, EmailInboxMessage } from "@/app/lib/utility/types";
+import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
 import { AdminReadingReminderCard } from "@/app/components/admin/admin-reading-reminder-card";
+import { AdminReadingsReportCard } from "@/app/components/admin/admin-readings-report-card";
+import { AdminTextForwardCard } from "@/app/components/admin/admin-text-forward-card";
+import { consumptionLimitForClient, isHighConsumption } from "@/app/lib/utility/consumption-alert";
+import { isTextEmail } from "@/app/lib/utility/text-email";
 
 type FeedbackState = {
   message: string;
@@ -73,12 +78,13 @@ const PARSE_STATUS_LABELS: Record<EmailInboxMessage["parseStatus"], string> = {
   pending: "Gaida",
 };
 
-type InboxImportFilter = "pending" | "imported";
+type InboxImportFilter = "pending" | "imported" | "forwarded";
 
 type EmailInboxRow = {
   message: EmailInboxMessage;
   matchedClient: ReturnType<typeof findClientForParsedEmail>;
   enriched: ReturnType<typeof enrichParsedEmailWithClientMeters>;
+  isText: boolean;
 };
 
 function textIncludesQuery(value: string | null | undefined, query: string): boolean {
@@ -99,12 +105,20 @@ function meterNumberMatchesQuery(value: string | null | undefined, query: string
   );
 }
 
-function emailNeedsReview(message: EmailInboxMessage): boolean {
-  return (
-    !message.submissionImportedAt &&
-    message.parsed.readings.length === 0 &&
-    Boolean(message.bodyText.trim())
-  );
+/** Pārsūtītu e-pastu jau skata saņēmējs, tāpēc šeit to vairs neatzīmē. */
+function emailNeedsReview(row: EmailInboxRow): boolean {
+  return row.isText && !row.message.forwardedAt;
+}
+
+function emailMatchesFilter(message: EmailInboxMessage, filter: InboxImportFilter): boolean {
+  switch (filter) {
+    case "imported":
+      return Boolean(message.submissionImportedAt);
+    case "forwarded":
+      return Boolean(message.forwardedAt);
+    default:
+      return !message.submissionImportedAt && !message.forwardedAt;
+  }
 }
 
 function emailInboxRowMatchesQuery(row: EmailInboxRow, query: string): boolean {
@@ -181,23 +195,23 @@ export function AdminEmailTab({
         message,
         matchedClient,
         enriched,
+        isText: isTextEmail(message, enriched.matchedReadings),
       };
     });
   }, [messages, state.clients, state.meters]);
 
-  const importedCount = rows.filter((row) => row.message.submissionImportedAt).length;
-  const pendingCount = rows.length - importedCount;
-  const reviewCount = rows.filter((row) => emailNeedsReview(row.message)).length;
+  const countByFilter = (filter: InboxImportFilter) =>
+    rows.filter((row) => emailMatchesFilter(row.message, filter)).length;
+  const importedCount = countByFilter("imported");
+  const pendingCount = countByFilter("pending");
+  const forwardedCount = countByFilter("forwarded");
+  const reviewCount = rows.filter(emailNeedsReview).length;
   const normalizedQuery = query.trim().toLowerCase();
   const searchedRows = normalizedQuery
     ? rows.filter((row) => emailInboxRowMatchesQuery(row, normalizedQuery))
     : rows;
   const visibleRows = searchedRows.filter((row) =>
-    normalizedQuery
-      ? true
-      : importFilter === "imported"
-        ? Boolean(row.message.submissionImportedAt)
-        : !row.message.submissionImportedAt,
+    normalizedQuery ? true : emailMatchesFilter(row.message, importFilter),
   );
 
   const applyInboxResponse = useCallback(async (json: InboxResponse) => {
@@ -508,6 +522,22 @@ export function AdminEmailTab({
                 {inboxLoading ? <IconSpinner className="size-3.5 shrink-0 animate-spin" /> : importedCount}
               </span>
             </button>
+            <button
+              type="button"
+              aria-pressed={importFilter === "forwarded"}
+              className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                importFilter === "forwarded"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+              onClick={() => setImportFilter("forwarded")}
+            >
+              <IconSend className="size-4" />
+              Pārsūtītie
+              <span className="text-xs text-zinc-500">
+                {inboxLoading ? <IconSpinner className="size-3.5 shrink-0 animate-spin" /> : forwardedCount}
+              </span>
+            </button>
           </div>
         </div>
         <p className="mt-2 text-sm text-zinc-500">
@@ -545,8 +575,10 @@ export function AdminEmailTab({
             {normalizedQuery
               ? "Nav e-pastu, kas atbilst meklēšanai."
               : importFilter === "pending"
-                ? "Visi ievāktie e-pasti ir ielikti pie rādījumiem."
-                : "Vēl neviens e-pasts nav ielikts pie rādījumiem."}
+                ? "Visi ievāktie e-pasti ir ielikti pie rādījumiem vai pārsūtīti."
+                : importFilter === "forwarded"
+                  ? "Vēl neviens e-pasts nav pārsūtīts."
+                  : "Vēl neviens e-pasts nav ielikts pie rādījumiem."}
           </p>
         ) : (
           <div className="mt-4">
@@ -561,15 +593,16 @@ export function AdminEmailTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {visibleRows.map(({ message, matchedClient, enriched }) => {
-                  const consumptionAlertM3 = state.settings.highConsumptionAlertM3 ?? 0;
-                  const hasHighConsumption =
-                    consumptionAlertM3 > 0 &&
-                    enriched.matchedReadings.some(
-                      (match) =>
-                        match.consumption !== null && match.consumption > consumptionAlertM3,
-                    );
-                  const needsReview = emailNeedsReview(message);
+                {visibleRows.map((row) => {
+                  const { message, matchedClient, enriched, isText } = row;
+                  const consumptionLimit = consumptionLimitForClient(
+                    matchedClient?.name,
+                    state.settings,
+                  );
+                  const hasHighConsumption = enriched.matchedReadings.some((match) =>
+                    isHighConsumption(match.consumption, consumptionLimit),
+                  );
+                  const needsReview = emailNeedsReview(row);
 
                   return (
                   <tr
@@ -591,9 +624,13 @@ export function AdminEmailTab({
                         {message.fromAddress || "—"}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span className={statusBadgeClassName(message.parseStatus === "parsed")}>
-                          {PARSE_STATUS_LABELS[message.parseStatus]}
-                        </span>
+                        {isText ? (
+                          <span className={statusBadgeClassName(false)}>Teksts</span>
+                        ) : (
+                          <span className={statusBadgeClassName(message.parseStatus === "parsed")}>
+                            {PARSE_STATUS_LABELS[message.parseStatus]}
+                          </span>
+                        )}
                         {needsReview ? (
                           <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-amber-300">
                             Nepieciešams apskatīt
@@ -607,12 +644,22 @@ export function AdminEmailTab({
                               : ""}
                           </span>
                         ) : null}
-                        {!message.submissionImportedAt ? (
+                        {message.forwardedAt ? (
+                          <span className="inline-flex max-w-full rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium break-all text-sky-800 ring-1 ring-sky-200">
+                            Pārsūtīts uz {message.forwardedTo}, {formatDateTimeDisplay(message.forwardedAt)}
+                          </span>
+                        ) : null}
+                        {!message.submissionImportedAt && !isText ? (
                           <span className="text-xs text-zinc-500">
                             Uzticamība: {message.parsed.confidence}
                           </span>
                         ) : null}
                       </div>
+                      {message.forwardError && !message.forwardedAt ? (
+                        <p className="mt-2 text-xs text-red-600">
+                          Neizdevās pārsūtīt: {message.forwardError}
+                        </p>
+                      ) : null}
                       {message.submissionImportError && !message.submissionImportedAt ? (
                         <p className="mt-2 text-xs text-red-600">{message.submissionImportError}</p>
                       ) : null}
@@ -653,7 +700,7 @@ export function AdminEmailTab({
                       )}
                     </td>
                     <td className="min-w-0 px-3 py-3">
-                      {enriched.matchedReadings.length === 0 ? (
+                      {isText || enriched.matchedReadings.length === 0 ? (
                         <p
                           className={`text-xs ${
                             needsReview ? "font-medium text-amber-800" : "text-zinc-500"
@@ -661,7 +708,9 @@ export function AdminEmailTab({
                         >
                           {needsReview
                             ? "Nav rādījumu, tikai teksts. Nepieciešams apskatīt."
-                            : "Nav"}
+                            : isText
+                              ? "Nav rādījumu, tikai teksts."
+                              : "Nav"}
                         </p>
                       ) : (
                         <ul className="space-y-2 text-xs">
@@ -681,9 +730,7 @@ export function AdminEmailTab({
                               </p>
                               <p
                                 className={`break-words ${
-                                  consumptionAlertM3 > 0 &&
-                                  match.consumption !== null &&
-                                  match.consumption > consumptionAlertM3
+                                  isHighConsumption(match.consumption, consumptionLimit)
                                     ? "font-medium text-red-700"
                                     : ""
                                 }`}
@@ -712,7 +759,7 @@ export function AdminEmailTab({
                           ))}
                         </ul>
                       )}
-                      {enriched.warnings.length > 0 ? (
+                      {!isText && enriched.warnings.length > 0 ? (
                         <ul className="mt-2 space-y-1 text-xs text-amber-700">
                           {enriched.warnings.map((warning) => (
                             <li key={warning}>{warning}</li>
@@ -969,6 +1016,11 @@ export function AdminEmailTab({
           </p>
         </div>
       </div>
+      <AdminTextForwardCard onCronAuthorization={setCronAuthorization} />
+
+      <AdminReadingsReportCard />
+
+      <AdminDemoEmailCard />
       </>
       ) : null}
 

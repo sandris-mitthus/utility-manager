@@ -32,12 +32,22 @@ export const contactSettingsSchema = z
     readingsReportSendDay: z.union([z.number().int().min(1).max(31), z.null()]).optional(),
     readingsReportSendTime: z.union([z.string().regex(/^\d{2}:\d{2}$/), z.literal("")]).optional(),
     highConsumptionAlertM3: z.number().min(0).max(999999.999).optional(),
+    highConsumptionAlertBusinessM3: z.number().min(0).max(999999.999).optional(),
+    consumptionEmailPrivateEnabled: z.boolean().optional(),
+    consumptionEmailBusinessEnabled: z.boolean().optional(),
+    consumptionEmailLowerEnabled: z.boolean().optional(),
     appName: z.string().trim().min(1).max(80).optional(),
     publicSiteUrl: z.string().trim().min(1).max(300).optional(),
   })
   .refine((value) => Object.values(value).some((item) => item !== undefined), {
     message: "Nav ko saglabāt.",
   });
+
+export const textForwardSettingsSchema = z.object({
+  email: z.union([z.string().trim().email().max(320), z.literal("")]),
+  batchSize: z.number().int().min(1).max(30),
+  intervalMinutes: z.number().int().min(1).max(1440),
+});
 
 export const whatsappTestMessageSchema = z.object({
   to: z.string().trim().max(40).optional(),

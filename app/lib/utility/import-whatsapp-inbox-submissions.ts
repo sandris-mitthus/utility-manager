@@ -182,7 +182,8 @@ export async function importPendingWhatsappInboxSubmissions(
 
   const pending = messages
     .filter((message) => !message.submissionImportedAt)
-    .slice(0, batchSize);
+    .slice(0, batchSize)
+    .reverse(); // No vecākā uz jaunāko, lai klienta labojums paliek pēdējais.
 
   for (const message of pending) {
     const result = await importWhatsappInboxMessageToSubmissions(message, clients, meters);

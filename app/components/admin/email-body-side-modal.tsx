@@ -4,7 +4,11 @@ import { useEffect } from "react";
 import { IconX } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
-import { stripQuotedEmailReply } from "@/app/lib/utility/parse-meter-email";
+import { formatReading } from "@/app/lib/utility/helpers";
+import {
+  getQuotedTemplateReadings,
+  stripQuotedEmailReply,
+} from "@/app/lib/utility/parse-meter-email";
 import type { EmailInboxMessage } from "@/app/lib/utility/types";
 
 type EmailBodySideModalProps = {
@@ -32,6 +36,7 @@ export function EmailBodySideModal({ message, onClose }: EmailBodySideModalProps
     stripQuotedEmailReply(message.bodyText) ||
     message.subject.trim() ||
     "E-pasta teksts nav pieejams.";
+  const quotedReadings = getQuotedTemplateReadings(message.bodyText);
 
   return (
     <div
@@ -73,6 +78,19 @@ export function EmailBodySideModal({ message, onClose }: EmailBodySideModalProps
           <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-zinc-700">
             {bodyText}
           </pre>
+          {quotedReadings.length > 0 ? (
+            <div className="mt-5 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3">
+              <p className="text-xs text-zinc-500">Klients ierakstīja citētajā veidnē</p>
+              <ul className="mt-2 space-y-1 text-sm text-zinc-700">
+                {quotedReadings.map((reading) => (
+                  <li key={reading.meterNumber}>
+                    {reading.label} ({reading.meterNumber}):{" "}
+                    <strong>{formatReading(reading.currentValue)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       </aside>
     </div>

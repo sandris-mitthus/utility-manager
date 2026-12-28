@@ -150,24 +150,41 @@ function findClientByLetterSuffix(clients: UtilityClient[], query: string): Util
   return matches.length === 1 ? matches[0]! : null;
 }
 
+/** Adrese der tikai tad, ja tā norāda uz vienu klientu. Citādi rādījums nonāktu pie sveša klienta. */
+function findClientByUniqueAddress(clients: UtilityClient[], query: string): UtilityClient | null {
+  const normalized = normalizeLookup(query);
+  if (normalized.length < 5) {
+    return null;
+  }
+
+  const exact = clients.filter((client) => normalizeLookup(client.address) === normalized);
+  if (exact.length > 0) {
+    return exact.length === 1 ? exact[0]! : null;
+  }
+
+  const partial = clients.filter((client) => {
+    const address = normalizeLookup(client.address);
+    return address.length >= 5 && (address.includes(normalized) || normalized.includes(address));
+  });
+  return partial.length === 1 ? partial[0]! : null;
+}
+
 export function findClientForParsedEmail(
   clients: UtilityClient[],
   parsed: { clientNumber?: string; addressHint?: string },
 ): UtilityClient | null {
   if (parsed.clientNumber) {
+    // Klienta numuru salīdzina tikai ar numuru: "60" nedrīkst sakrist ar adresi "Iela 60".
+    const number = normalizeLookup(parsed.clientNumber);
     const byNumber =
-      findClientByLookup(clients, parsed.clientNumber) ??
+      clients.find((client) => normalizeLookup(client.clientNumber) === number) ??
       findClientByLetterSuffix(clients, parsed.clientNumber);
     if (byNumber) {
       return byNumber;
     }
   }
 
-  if (parsed.addressHint) {
-    return findClientByLookup(clients, parsed.addressHint);
-  }
-
-  return null;
+  return parsed.addressHint ? findClientByUniqueAddress(clients, parsed.addressHint) : null;
 }
 
 export function getClientMeters(state: Pick<UtilityState, "meters">, clientId: string): UtilityMeter[] {

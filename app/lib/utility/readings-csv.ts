@@ -1,4 +1,9 @@
 import { isoToDisplayDate } from "@/app/lib/format-date";
+import {
+  consumptionLimitForClient,
+  isHighConsumption,
+  type ConsumptionLimits,
+} from "@/app/lib/utility/consumption-alert";
 import { calculateConsumption, roundReading } from "@/app/lib/utility/helpers";
 import { readingSourceLabel } from "@/app/lib/utility/reading-source";
 import type { UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
@@ -10,7 +15,9 @@ export const READINGS_CSV_HEADER = [
   "Skaitītāja tips",
   "Skaitītāja numurs",
   "Derīguma termiņš",
+  "Iepriekšējā mēneša rādījums",
   "Pēdējais rādījums",
+  "Patēriņš, m³",
   "E-pasts (CUVc 58. lauks)",
   "Tālrunis (CUVc 15. lauks)",
   "Papildu tālrunis (CUVc 16. lauks)",
@@ -33,7 +40,7 @@ export type ReadingsExportInput = {
   meters: UtilityMeter[];
   submissions: UtilitySubmission[];
   month: string;
-  highConsumptionAlertM3?: number;
+  consumptionLimits?: ConsumptionLimits;
 };
 
 function csvField(value: string): string {
@@ -69,18 +76,13 @@ function previousReadingForMeter(
 function readingHighlight(
   submitted: number,
   previous: number,
-  highConsumptionAlertM3: number,
+  limitM3: number,
 ): ReadingsExportHighlight {
   if (submitted < previous) {
     return "lower";
   }
 
-  const consumption = calculateConsumption(previous, submitted);
-  if (highConsumptionAlertM3 > 0 && consumption !== null && consumption > highConsumptionAlertM3) {
-    return "high";
-  }
-
-  return null;
+  return isHighConsumption(calculateConsumption(previous, submitted), limitM3) ? "high" : null;
 }
 
 export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExportRow[] {
@@ -90,7 +92,6 @@ export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExp
       .filter((submission) => submission.month === input.month)
       .map((submission) => [submission.clientId, submission]),
   );
-  const highConsumptionAlertM3 = input.highConsumptionAlertM3 ?? 0;
 
   return input.meters
     .flatMap((meter) => {
@@ -105,6 +106,7 @@ export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExp
         return [];
       }
 
+      const previous = previousReadingForMeter(meter, submission);
       return [
         {
           values: [
@@ -114,7 +116,9 @@ export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExp
             meter.typeCode,
             meter.number,
             csvDate(meter.validUntil || meter.verificationDate),
+            csvReading(previous),
             csvReading(submitted),
+            csvReading(submitted - previous),
             client.email,
             client.phone,
             client.phoneExtra,
@@ -126,8 +130,10 @@ export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExp
           ],
           highlight: readingHighlight(
             submitted,
-            previousReadingForMeter(meter, submission),
-            highConsumptionAlertM3,
+            previous,
+            input.consumptionLimits
+              ? consumptionLimitForClient(client.name, input.consumptionLimits)
+              : 0,
           ),
         },
       ];

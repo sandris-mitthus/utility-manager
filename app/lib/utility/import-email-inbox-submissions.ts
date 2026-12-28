@@ -273,7 +273,13 @@ export async function importPendingEmailInboxSubmissions(
     failed: 0,
   };
 
-  const pending = messages.filter((message) => !message.submissionImportedAt);
+  // No vecākā uz jaunāko: ja klients atsūta labojumu, paliek pēdējais e-pasts.
+  const receivedTime = (message: EmailInboxMessage) =>
+    new Date(message.receivedAt ?? message.fetchedAt).getTime();
+  const pending = messages
+    .filter((message) => !message.submissionImportedAt)
+    .reverse()
+    .sort((left, right) => receivedTime(left) - receivedTime(right));
   let processedReady = 0;
 
   for (const message of pending) {

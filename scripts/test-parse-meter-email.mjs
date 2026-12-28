@@ -245,10 +245,11 @@ const emptyReminderReply = parseMeterEmail(
     "Aukstais ūdens (AU01 - 8ZRI0017642766): 802,375",
   ].join("\n"),
 );
-if (emptyReminderReply.readings.length !== 0) {
+// Mēs veidni sūtām bez skaitļiem, tāpēc tos citātā ir ierakstījis klients. Piemēru neņem.
+if (emptyReminderReply.readings.map((item) => item.currentValue).join() !== "18.8,4.35") {
   failed += 1;
   console.log(
-    `FAIL: empty reminder reply parsed quoted numbers: ${JSON.stringify(emptyReminderReply.readings)}`,
+    `FAIL: readings filled in the quoted template: ${JSON.stringify(emptyReminderReply.readings)}`,
   );
 }
 
@@ -542,6 +543,116 @@ if (
   console.log(`FAIL: hyphen meter number parsed as range -> ${JSON.stringify(meterHyphen.readings)}`);
 }
 
+const filledTemplate = [
+  "Klienta numurs: 1234B",
+  "Klienta adrese: Testa 28a - 16",
+  "Aukstais ūdens (AU01 - 1171861): 750.579",
+  "Karstais ūdens (KU01 - 01292079): 423.017",
+].join("\n");
+const signatures = [
+  "*Vārds Uzvārds*\n\nM: 00371 20 000 000\nM: 0044 70 00 000 000\nE: vards@example.lv",
+  "Mob.: 20000000",
+  "Mob: +371 20 000 000",
+  "Tālrunis: 20 000 000\nFakss: 64 000 000",
+  "T. 2000 0000\nWhatsApp: 20000000",
+  "Reģ. nr.: 40000000000\nKonts: LV00HABA0000000000000",
+  "Ar cieņu\n20-000-000",
+  "Darba laiks: 10-18\nIela 12-15, LV-4001",
+  "Telefons 2000-3000",
+  "PVN: 123\nBirojs: 45\nKab.: 12",
+];
+for (const signature of signatures) {
+  for (const glue of ["\n\n", " "]) {
+    const result = parseMeterEmail(
+      "Re: Lūdzam nodot skaitītāju rādījumus",
+      `${filledTemplate}${glue}${glue === " " ? signature.replace(/\n+/g, " ") : signature}`,
+    );
+    const values = result.readings.map((item) => `${item.meterNumber}=${item.currentValue}`).join(",");
+    if (result.clientNumber !== "1234B" || values !== "1171861=750.579,01292079=423.017") {
+      failed += 1;
+      console.log(`FAIL: signature ${JSON.stringify(signature)} -> ${JSON.stringify(result.readings)}`);
+    }
+  }
+
+  const textOnly = parseMeterEmail("Re: jautājums", `Labdien, piezvaniet man.\n\n${signature}`);
+  if (!/Telefons|Darba laiks/.test(signature) && textOnly.readings.length !== 0) {
+    failed += 1;
+    console.log(`FAIL: text-only signature ${JSON.stringify(signature)} -> ${JSON.stringify(textOnly.readings)}`);
+  }
+}
+
+const labelCases = [
+  ["2673/1: 81,858", "2673/1", 81.858],
+  ["03.113453: 368,681", "03.113453", 368.681],
+  ["1997_396218: 461", "1997_396218", 461],
+  ["ciel/2: 162", "ciel/2", 162],
+  ["Aukstais ūdens (AU01-1171861): 750,5", "1171861", 750.5],
+  ["Aukstais ūdens (AU01 – 1171861): 750,5", "1171861", 750.5],
+  ["Aukstais ūdens (MA104369-05): 174,6", "MA104369-05", 174.6],
+  ["Skaitītājs Nr. 1171861: 750,5", "1171861", 750.5],
+  ["Aukstais ūdens: 125", undefined, 125],
+  ["Siltais ūdens virtuvē: 125", undefined, 125],
+];
+for (const [line, meterNumber, value] of labelCases) {
+  const { readings } = parseMeterEmail("", `Klienta numurs: 1234\n${line}`);
+  if (readings.length !== 1 || readings[0].meterNumber !== meterNumber || readings[0].currentValue !== value) {
+    failed += 1;
+    console.log(`FAIL: label ${line} -> ${JSON.stringify(readings)}`);
+  }
+}
+
+const PLACEHOLDER = "KLIENTA IEVADĪTAIS SKAITĪTĀJA RĀDĪJUMS";
+function reminderReply(reply, rows, example = "802,375") {
+  const block = (values) =>
+    `Klienta numurs: 1234A Klienta adrese: Testa iela 6, Pilsēta, LV-4000 - ${rows
+      .map(([name], index) => `${name}: ${values[index]}`)
+      .join(" ")}`;
+  return `${reply} ----- Reply to message ----- Subject: Lūdzam nodot skaitītāju rādījumus Date: pirmd., 2026. g. 28. dec. 06:18 From: Uzņēmums <info@example.lv> Labdien! Ir laiks nodot skaitītāju rādījumus. ${block(rows.map((row) => row[1]))} Nokopējiet šīs rindas atbildē. Piemērs ${block(rows.map(() => example))} Paldies!`;
+}
+const coldRow = "Aukstais ūdens (AU01 - 5000001)";
+const hotRow = "Karstais ūdens (KU0201 - 8ZRI0000000002)";
+const heatRow = "Apkure (APK02J - S_Testa-14)";
+const reminderCases = [
+  ["citātā ierakstīts", reminderReply("", [[coldRow, "78"]], "78"), "5000001=78"],
+  ["aiz viettura", reminderReply("", [[coldRow, `${PLACEHOLDER} 00029`]]), "5000001=29"],
+  ["pirms viettura", reminderReply("-- Paraksts", [[coldRow, `821,4${PLACEHOLDER}`], [hotRow, `374,949${PLACEHOLDER}`]]), "5000001=821.4,8ZRI0000000002=374.949"],
+  ["tikai skaitlis ar mērvienību", reminderReply("KĻŪDA, šis ir īstais 00478 kub.", [[coldRow, PLACEHOLDER]]), "5000001=478"],
+  ["tikai skaitlis sākumā", reminderReply("00003450 skrad paldies", [[coldRow, PLACEHOLDER]]), "5000001=3450"],
+  ["skaitlis un klienta numurs", reminderReply("0213 numurs 1234A", [[coldRow, PLACEHOLDER]]), "5000001=213"],
+  ["divi skaitītāji, viens skaitlis", reminderReply("478 kub.", [[coldRow, PLACEHOLDER], [hotRow, PLACEHOLDER]]), ""],
+  ["atvaļinājums", reminderReply("Esmu atvaļinājumā līdz 12.07!", [[coldRow, PLACEHOLDER]]), ""],
+  ["datums", reminderReply("12. janvārī būšu mājās", [[coldRow, PLACEHOLDER]]), ""],
+  ["jautājums", reminderReply("478 vai man jāsūta?", [[coldRow, PLACEHOLDER]]), ""],
+  ["bez rādījuma", reminderReply("Skaitītāju nolasāt jūs.", [[coldRow, PLACEHOLDER]]), ""],
+  ["apkure vienā rindā", `Klienta numurs: 1234A Klienta adrese: Testa 1 - ${coldRow}: ${PLACEHOLDER} ${heatRow}: 250,00`, "S_Testa-14=250"],
+];
+for (const [name, body, expected] of reminderCases) {
+  const result = parseMeterEmail("Re: Lūdzam nodot skaitītāju rādījumus", body);
+  const actual = result.readings.map((item) => `${item.meterNumber}=${item.currentValue}`).join(",");
+  if (actual !== expected || result.clientNumber !== "1234A") {
+    failed += 1;
+    console.log(`FAIL: ${name} -> ${result.clientNumber} ${actual}`);
+  }
+}
+
+const plainTextWithNumbers = parseMeterEmail(
+  "(no subject)",
+  "Labdien! Rēķinus sūtīt uz vards@example.lv. Tel.nr +371 20 000 000. Aktuālie rādītāji Virtuve -245.73 Vanna- 637.55 Paldies!",
+);
+if (plainTextWithNumbers.readings.length !== 0) {
+  failed += 1;
+  console.log(`FAIL: plain text without client -> ${JSON.stringify(plainTextWithNumbers.readings)}`);
+}
+
+const namedMeterNotification = parseMeterEmail(
+  "Rādījumi iesniegti — 1234 (2026-12)",
+  "Klienta numurs: 1234\nAdrese: Testa 1\nMēnesis: 2026-12\n\nApk.Klostera 6: 73,7\nAPK: 234,5",
+);
+if (namedMeterNotification.readings.map((item) => item.meterNumber).join() !== "Apk.Klostera 6,APK") {
+  failed += 1;
+  console.log(`FAIL: named meters -> ${JSON.stringify(namedMeterNotification.readings)}`);
+}
+
 for (const sample of LIMBAZI_EMAIL_SAMPLES) {
   const result = parseMeterEmail(sample.subject, sample.body);
   console.log("---");
@@ -595,6 +706,33 @@ for (const sample of LIMBAZI_EMAIL_SAMPLES) {
   }
 }
 
+// Viss e-pasts vienā rindā: paraksta tālrunis nav rādījums, arī ja tekstā ir vārds "rādījumus".
+const oneLineReminderQuote =
+  " ----- Reply to message ----- Subject: Lūdzam nodot skaitītāju rādījumus Lūdzam nodot skaitītāju rādījumus Klienta numurs: 1234 Klienta adrese: Testa iela 1 - Aukstais ūdens (AU01 - 12345678): KLIENTA IEVADĪTAIS SKAITĪTĀJA RĀDĪJUMS Nokopējiet šīs rindas atbildē";
+for (const contact of [
+  "Mob.: 2 0 000 000 E-pasts: vards@example.lv",
+  "Tel.: 20 000 000 E-pasts: vards@example.lv",
+  "Tālr. 20000000, Mob.: 2 0 000 000",
+  "Vārds Uzvārds: 2 0 000 000 vards@example.lv",
+]) {
+  const parsed = parseMeterEmail(
+    "Re: Lūdzam nodot skaitītāju rādījumus",
+    `Sveiki, Lūdzu atsūtiet rēķinu. Rādījumus sistēmā iesniedzu. Ar cieņu, ---------- Vārds ${contact}${oneLineReminderQuote}`,
+  );
+  if (parsed.readings.length !== 0) {
+    failed += 1;
+    console.log(`FAIL: signature phone read as reading (${contact}) -> ${JSON.stringify(parsed.readings)}`);
+  }
+}
+const oneLineWithReading = parseMeterEmail(
+  "",
+  "Klienta numurs: 1234 Aukstais ūdens (AU01 - 12345678): 802,375 Ar cieņu, Vārds Mob.: 2 0 000 000 E-pasts: vards@example.lv",
+);
+if (oneLineWithReading.readings.length !== 1 || oneLineWithReading.readings[0].currentValue !== 802.375) {
+  failed += 1;
+  console.log(`FAIL: one-line reading before signature -> ${JSON.stringify(oneLineWithReading.readings)}`);
+}
+
 if (sanitizeReadingInput("272 753") !== "272,753" || sanitizeReadingInput("126\u00a0584") !== "126,584") {
   failed += 1;
   console.log(
@@ -623,6 +761,38 @@ const suffixClient = findClientForParsedEmail(
 if (suffixClient?.clientNumber !== "8424A") {
   failed += 1;
   console.log(`FAIL: client 8424 should match 8424A, got ${suffixClient?.clientNumber ?? "null"}`);
+}
+
+// Atbilde uz mūsu vēstuli par lielu patēriņu: citātā esošie rādījumi nav jauni rādījumi.
+const alertSubject = "Re: Lūdzam pārbaudīt rādījumus, klients 12345";
+const alertBody = [
+  "Labdien!",
+  "",
+  "Esam saņēmuši Jūsu rādījumus par periodu 2026. gada decembris. Patēriņš ir neierasti",
+  "liels, tāpēc lūdzam pārbaudīt, vai rādījums ir pareizs.",
+  "",
+  "Klienta numurs: 12345",
+  "Adrese: Testa iela 1-2, Limbaži",
+  "",
+  "Aukstais ūdens, skaitītājs 11223344: iepriekš 100, tagad 4750, patēriņš 4650 m³",
+].join("\n");
+const alertHeader = "On Mon, Dec 28, 2026 at 10:00 AM Sistēma <info@example.com>\nwrote:";
+const quotedAlert = alertBody
+  .split("\n")
+  .map((line) => `> ${line}`)
+  .join("\n");
+for (const [name, body, expected] of [
+  ["confirmation", `Rādījums ir pareizs.\n\n${alertHeader}\n${quotedAlert}`, []],
+  ["no quote header", `Viss pareizi, paldies.\n\n${alertBody}`, []],
+  ["correction", `11223344: 475\n\n${alertHeader}\n${quotedAlert}`, [475]],
+  ["labelled correction", `Aukstais ūdens: 475\n\n${alertHeader}\n${quotedAlert}`, [475]],
+]) {
+  const parsed = parseMeterEmail(alertSubject, body);
+  const values = parsed.readings.map((reading) => reading.currentValue);
+  if (parsed.clientNumber !== "12345" || JSON.stringify(values) !== JSON.stringify(expected)) {
+    failed += 1;
+    console.log(`FAIL: consumption alert reply (${name}) -> ${parsed.clientNumber} ${JSON.stringify(parsed.readings)}`);
+  }
 }
 
 if (failed > 0) {

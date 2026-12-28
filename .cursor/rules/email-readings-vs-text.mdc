@@ -1,0 +1,20 @@
+---
+description: Kā apstrādāt ievāktos e-pastus — rādījumu e-pasts vai parasts teksts
+alwaysApply: true
+---
+
+# Ievāktie e-pasti: rādījumi vai teksts
+
+| Veids | Pazīme | Kas jādara |
+|---|---|---|
+| **Rādījumu e-pasts** | Vismaz vienu skaitli var piesaistīt klienta skaitītājam | Automātiski ielikt Rādījumos, e-pasts pāriet uz **Ielikti** |
+| **Teksta e-pasts** | Viss pārējais: nav nekā, ko ielikt pie skaitītājiem | Neielikt. Rinda dzeltenīga, izsaukums augšā, **Nepieciešams apskatīt**. Ja iestatīta pārsūtīšanas adrese, pārsūtīt, un e-pasts pāriet uz **Pārsūtītie** |
+
+- Noteikums ir viens un globāls: ja e-pastā nav nekā, ko ielikt pie skaitītājiem, tas ir teksts. Klienta numurs, citēts atgādinājums, vārds „rādījumi” vai nejauši skaitļi to nemaina. Izņēmumus atsevišķiem e-pastiem neraksta.
+- Vienīgā pārbaude ir `isTextEmail()` failā `app/lib/utility/text-email.ts`. To lieto gan saraksts, gan pārsūtīšana. Citu pārbaudi blakus neveido.
+- Teksta e-pastam nerāda kļūdaini atrastus skaitļus un parsēšanas brīdinājumus.
+- Pietiek ar vienu aizpildītu rādījumu. Neaizpildīts vietturis pārējos nebloķē.
+- Vienas rindas e-pasts ir parasts gadījums.
+- Paraksts, tālrunis, datums un konts nav rādījums.
+- Rādījums `0` un rādījums, kas mazāks par iepriekšējo, ir derīgs (mazākais ir dzeltens).
+- Labojums ir vispārīgs noteikums dzinējā, nevis izņēmums vienam e-pastam. Palielini `EMAIL_PARSE_VERSION` un pievieno testu `scripts/test-parse-meter-email.mjs`.

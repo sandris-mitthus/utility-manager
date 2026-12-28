@@ -1,7 +1,7 @@
 import type { ParsedEmailReading, ParsedMeterEmail } from "@/app/lib/utility/types";
 
 /** Palielini, kad mainās parsēšanas loģika — vecie ieraksti tiks droši pārparsēti. */
-export const EMAIL_PARSE_VERSION = 20;
+export const EMAIL_PARSE_VERSION = 24;
 
 /** Sistēmas paziņojumā atstarpe ir tūkstošu atdalītājs, jo skaitļus raksta formatReading. */
 let notificationThousandsSpaces = false;
@@ -87,30 +87,12 @@ function isCollectionReminderText(text: string): boolean {
   );
 }
 
+/** Mūsu vēstule par lielu patēriņu vai mazāku rādījumu (consumption-alert-design.ts). Tajā jau ir rādījumi, ko klients nav iesniedzis no jauna. */
+const CONSUMPTION_ALERT_PATTERN =
+  /Esam\s+saņēmuši\s+Jūsu\s+rādījumus\s+par\s+periodu[\s\S]{0,250}?tāpēc\s+lūdzam\s+pārbaudīt/i;
+
 function prefixHasFilledReading(text: string): boolean {
-  for (const rawLine of splitGluedReadingFields(text).split("\n")) {
-    const line = rawLine.trim();
-    const match = line.match(/^(.+?)\s*:\s*(.+)$/);
-    if (!match) {
-      continue;
-    }
-
-    const label = match[1].trim().toLowerCase();
-    if (
-      /^klienta\s*(?:nr\.?|numurs|kods|adrese)\b/.test(label) ||
-      /^m[eē]nes/.test(label) ||
-      /\bplkst\b/.test(label) ||
-      /\b(?:am|pm)\b/.test(match[2].trim().toLowerCase())
-    ) {
-      continue;
-    }
-
-    if (parseNumericToken(match[2].trim()) !== null) {
-      return true;
-    }
-  }
-
-  return false;
+  return extractColonStructuredData(text).readings.length > 0;
 }
 
 function removeQuoteHeaderLines(text: string): string {
@@ -137,6 +119,7 @@ function splitGluedReadingFields(text: string): string {
       /\s+(?=(?:klienta\s+(?:numurs|adrese|nr\.?)|adrese\s*:|m[eē]nesis\b|aukst(?:ais|a)?\s*[uū]dens|karst(?:ais|a)?\s*[uū]dens|silt(?:ais|a)?\s*[uū]dens|kanaliz[aā]cij))/gi,
       "\n",
     )
+    .replace(/\s+(?=(?:apkur|siltumen|laist|ievadskait)[\p{L}]*(?:\s+[uū]dens)?\s*\()/giu, "\n")
     .replace(
       /\s+(?=(?:\d{5,}|\d+-\d{3,}|(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{6,})\s*:)/g,
       "\n",
@@ -145,7 +128,13 @@ function splitGluedReadingFields(text: string): string {
 
 /** Parsēšanai noņem piemēru, vietturus un saites. Ja atbildē nav rādījuma, paliek citētās aizpildītās rindas. */
 function prepareEmailBodyForParse(raw: string): string {
-  const text = stripQuoteMarkers((raw ?? "").replace(/\r/g, ""));
+  const unquoted = stripQuoteMarkers((raw ?? "").replace(/\r/g, "")).normalize("NFC");
+  const alertIndex = unquoted.search(CONSUMPTION_ALERT_PATTERN);
+  const alertQuoteIndex = alertIndex >= 0 ? findQuotedOriginalIndex(unquoted) : -1;
+  const text =
+    alertIndex >= 0
+      ? unquoted.slice(0, alertQuoteIndex >= 0 ? Math.min(alertQuoteIndex, alertIndex) : alertIndex)
+      : unquoted;
   const quoteIndex = findQuotedOriginalIndex(text);
   const prefix = quoteIndex >= 0 ? text.slice(0, quoteIndex) : text;
   const quoted = quoteIndex >= 0 ? text.slice(quoteIndex) : "";
@@ -356,6 +345,92 @@ function extractClientNumber(text: string): string | undefined {
   return undefined;
 }
 
+/** Skaitītāja rādījums nav garāks par 7 cipariem; garāki skaitļi ir tālruņi, konti un kodi. */
+const MAX_READING_VALUE = 10_000_000;
+
+const READING_LABEL_PATTERN =
+  /\b(?:aukst|karst|silt(?:ais|a|umener\w*)?\b|kanaliz|laist|ievad|apkur|udens|virtuv|vann|san\.?\s*(?:bl|mezg)|darz|skaitit|radij)/;
+
+function looksLikePhoneNumber(raw: string): boolean {
+  const value = raw.trim();
+  if (/^\(?\+/.test(value) || /^00[1-9]\d{1,2}[ \u00a0-]\d/.test(value)) {
+    return true;
+  }
+
+  // Aiz tālruņa tajā pašā rindā var būt e-pasta adrese, tāpēc komatu meklē tikai pie paša skaitļa.
+  const groups = value.match(/^\d+(?:[ \u00a0-]\d+){2,}/)?.[0];
+  return Boolean(
+    groups &&
+      !/^[.,]\d/.test(value.slice(groups.length)) &&
+      groups.replace(/\D/g, "").length >= 8,
+  );
+}
+
+/** Kontakta lauks pirms kola, arī tad, ja viss e-pasts ir vienā rindā: "... Ar cieņu, Vārds Mob.". */
+const CONTACT_LABEL_PATTERN =
+  /(?:^|[\s,;|/-])(?:mob|mobil\w*|tel|telef\w*|talr|talrun\w*|phone|mobile|fax|faks\w*|e-?pasts?|e-?mail|konts|konta\s+(?:nr|numurs)|reg\.?\s*nr|personas\s+kods)\.?$/;
+
+/** Teksts aiz sveiciena ir paraksts. Vārds "rādījumus" pirms tā nav skaitītāja nosaukums. */
+function labelAfterSignature(label: string): string {
+  return label.split(/\bar cie[nņ]u\b|\b(?:best|kind) regards\b|-{5,}/i).at(-1)!.trim();
+}
+
+/** Skaitītāja numurs kā vienīgais vārds pirms kola: 045005902, 20-193676, 2673/1, 03.113453. */
+function isBareMeterNumber(label: string): boolean {
+  return label.length >= 3 && /\d/.test(label) && /^[\p{L}\d./_-]+$/u.test(label);
+}
+
+/** (AU01 - 1171861), (AU01-1171861) un (1171861) ir viens un tas pats skaitītājs. */
+function meterNumberFromIdentity(identity: string): string | undefined {
+  const withoutCode = identity.trim().replace(/^[A-Z]{1,3}\d{2,4}[A-Z]?\s*[-–—]\s*(?=\S)/i, "");
+  return withoutCode.split(/\s+[-–—]\s+/).at(-1)?.trim() || undefined;
+}
+
+/**
+ * Rindu "etiķete: skaitlis" uzskata par rādījumu tikai tad, ja etiķete ir ūdens veids,
+ * skaitītāja numurs vai skaitītājs iekavās. Paraksta rindas (M:, Mob.:, Konts:) neder.
+ */
+function resolveReadingLabel(rawLabel: string): { label: string; meterNumber?: string } | null {
+  const identity = rawLabel.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  const labelSource = identity?.[1]?.trim() || rawLabel;
+  const normalized = normalizeForMatch(labelSource);
+  if (CONTACT_LABEL_PATTERN.test(normalized)) {
+    return null;
+  }
+
+  const knownLabel = READING_LABEL_PATTERN.test(normalizeForMatch(labelAfterSignature(labelSource)));
+  const label = canonicalReadingLabel(labelSource);
+
+  if (identity?.[2]) {
+    const meterNumber = meterNumberFromIdentity(identity[2]);
+    if (meterNumber && /\d/.test(meterNumber)) {
+      return { label, meterNumber };
+    }
+    return knownLabel || notificationThousandsSpaces ? { label, meterNumber } : null;
+  }
+
+  if (isBareMeterNumber(rawLabel)) {
+    return { label, meterNumber: rawLabel };
+  }
+
+  // "Skaitītāja numurs: 1171861" nosauc skaitītāju, nevis rādījumu.
+  if (/skaitit\w*\s*(?:nr\.?|numur\w*)$/.test(normalized)) {
+    return null;
+  }
+
+  const numbered = rawLabel.match(/(?:nr\.?|numurs)\s*([\p{L}\d./_-]*\d[\p{L}\d./_-]*)$/iu);
+  if (knownLabel && numbered?.[1] && isBareMeterNumber(numbered[1])) {
+    return { label, meterNumber: numbered[1] };
+  }
+
+  // Sistēmas paziņojumā pirms kola vienmēr ir skaitītājs, arī "Apk.Klostera 6".
+  if (notificationThousandsSpaces) {
+    return { label, meterNumber: rawLabel };
+  }
+
+  return knownLabel ? { label } : null;
+}
+
 function extractColonStructuredData(text: string): {
   clientNumber?: string;
   readings: ParsedEmailReading[];
@@ -402,20 +477,10 @@ function extractColonStructuredData(text: string): {
       continue;
     }
 
-    if (/^(?:talr|talrun|tel|phone|mob|mobile|fax|fakss|e-?pasts|email|www)\b/.test(normalizedLabel)) {
+    const resolved = resolveReadingLabel(rawLabel);
+    if (!resolved || looksLikePhoneNumber(rawValue)) {
       continue;
     }
-
-    const identity = rawLabel.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
-    const labelSource = identity?.[1]?.trim() || rawLabel;
-    const meterNumberFromParens = identity?.[2]
-      ?.split(/\s+-\s+/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .at(-1);
-    const meterNumber =
-      meterNumberFromParens ||
-      (/^[A-Za-z0-9-]{3,}$/.test(rawLabel) && /\d/.test(rawLabel) ? rawLabel : undefined);
 
     const rangeMatch = rawValue.match(
       new RegExp(`^${READING_RANGE_CAPTURE}\\s*[-–]\\s*${READING_RANGE_CAPTURE}$`),
@@ -425,8 +490,7 @@ function extractColonStructuredData(text: string): {
       const currentValue = parseNumericToken(rangeMatch[2]);
       if (currentValue !== null) {
         readings.push({
-          label: canonicalReadingLabel(labelSource),
-          meterNumber,
+          ...resolved,
           previousValue: previousValue ?? undefined,
           currentValue,
         });
@@ -440,8 +504,7 @@ function extractColonStructuredData(text: string): {
     }
 
     readings.push({
-      label: canonicalReadingLabel(labelSource),
-      meterNumber,
+      ...resolved,
       currentValue: value,
     });
   }
@@ -562,7 +625,7 @@ function extractLabeledDashReadings(text: string): ParsedEmailReading[] {
   const readings: ParsedEmailReading[] = [];
   const normalized = normalizeForMatch(text);
   const pattern = new RegExp(
-    `(aukstais|karstais|siltais|kanalizacij\\w*)[^0-9]{0,10}[-–]\\s*${READING_CAPTURE}`,
+    `\\b(aukstais|karstais|siltais|kanalizacij\\w*|virtuve|vanna|apkure)[^0-9]{0,10}[-–]\\s*${READING_CAPTURE}`,
     "gi",
   );
 
@@ -776,6 +839,117 @@ function extractAddressDashReading(text: string): ParsedEmailReading[] {
   return value === null ? [] : [{ currentValue: value }];
 }
 
+/** Tālruņi, datumi un darba laiki brīvā tekstā izskatās pēc diapazona "no-līdz". */
+function removeContactDetails(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !/\S+@\S+\.\S+|darba\s+laik|^\s*(?:t[aā]lr|tel|mob|m|t|fax|fakss)\s*[.:]/i.test(line))
+    .join("\n")
+    .replace(/(?:\+|\b00)[1-9]\d{1,2}[ \u00a0-][\d \u00a0-]{6,}\d/g, " ")
+    .replace(/\b[26]\d[ \u00a0-]\d{3}[ \u00a0-]\d{3}\b/g, " ")
+    .replace(/\b\d{4}[ \u00a0-]\d{2}[ \u00a0-]\d{2}\b/g, " ")
+    .replace(/\b\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}\b/g, " ");
+}
+
+type QuotedTemplate = {
+  clientNumber: string;
+  rows: Array<{ label: string; meterNumber: string; currentValue: number | null }>;
+};
+
+/**
+ * Atgādinājuma veidne citātā. Mēs to vienmēr sūtām ar vietturiem, tāpēc skaitlis
+ * pie skaitītāja nozīmē, ka klients rādījumu ierakstījis tieši citātā.
+ */
+function extractQuotedTemplate(body: string): QuotedTemplate | null {
+  const text = stripQuoteMarkers((body ?? "").replace(/\r/g, ""));
+  const quoteIndex = findQuotedOriginalIndex(text);
+  const quoted = quoteIndex >= 0 ? text.slice(quoteIndex) : "";
+  if (!isCollectionReminderText(quoted)) {
+    return null;
+  }
+
+  const flat = removeUrls(quoted)
+    .replace(/\s+/g, " ")
+    .replace(/KLIENTA IEVADĪTAIS(?: SKAITĪTĀJA)? RĀDĪJUMS/gi, " ");
+  const start = flat.search(/Klienta numurs\s*:/i);
+  if (start < 0) {
+    return null;
+  }
+
+  const template = flat.slice(start).split(/Nokop[eē]jiet\b|Piem[eē]rs\b/i)[0]!;
+  const clientNumber = template.match(/^Klienta numurs\s*:\s*(\d[\dA-Za-z-]*)/i)?.[1];
+  if (!clientNumber) {
+    return null;
+  }
+
+  const rows: QuotedTemplate["rows"] = [];
+  const rowPattern = new RegExp(
+    `(\\p{L}[\\p{L} ]{2,40})\\(([^()]{3,60})\\)\\s*:\\s*${READING_CAPTURE}?`,
+    "gu",
+  );
+  for (const match of template.matchAll(rowPattern)) {
+    const meterNumber = meterNumberFromIdentity(match[2]!);
+    if (meterNumber) {
+      rows.push({
+        label: canonicalReadingLabel(match[1]!),
+        meterNumber,
+        currentValue: match[3] ? parseNumericToken(match[3]) : null,
+      });
+    }
+  }
+
+  return { clientNumber, rows };
+}
+
+function filledTemplateReadings(template: QuotedTemplate | null): ParsedEmailReading[] {
+  return (template?.rows ?? []).flatMap(({ currentValue, ...meter }) =>
+    currentValue === null ? [] : [{ ...meter, currentValue }],
+  );
+}
+
+/** Rādījumi, ko klients ierakstījis citētajā veidnē. Skatā citāts ir paslēpts, tāpēc tos rāda atsevišķi. */
+export function getQuotedTemplateReadings(body: string): ParsedEmailReading[] {
+  return filledTemplateReadings(extractQuotedTemplate(body));
+}
+
+/** Atbilde ir tikai skaitlis ("00475 kub."), un veidnē ir viens skaitītājs. Citādi neminam. */
+function extractBareReplyReading(reply: string, template: QuotedTemplate): ParsedEmailReading | null {
+  const [meter] = template.rows;
+  const text = removeContactDetails(reply)
+    .split(/\s+/)
+    .filter((word) => {
+      const code = word.replace(/[.,;:]+$/, "").toUpperCase();
+      return code !== template.clientNumber.toUpperCase() && code !== meter?.meterNumber.toUpperCase();
+    })
+    .join(" ")
+    .trim();
+  if (template.rows.length !== 1 || !meter || text.length > 200 || text.includes("?")) {
+    return null;
+  }
+
+  const numbers = [...text.matchAll(new RegExp(READING_NUMBER_CORE, "g"))];
+  const [only] = numbers;
+  if (numbers.length !== 1 || !only) {
+    return null;
+  }
+
+  const before = normalizeForMatch(text.slice(0, only.index));
+  const after = normalizeForMatch(text.slice(only.index + only[0].length));
+  const isDateOrOrdinal =
+    /^\.?\s*(?:janv|febr|mart|apr|mai|jun|jul|aug|sept|okt|nov|dec|gad|dien|stund|min|iela|eur|€|%)/.test(after) ||
+    (/^\d{1,2}$/.test(only[0]) && /^\.\s*[a-z]/.test(after));
+  const hasUnit = /^\s*(?:kub|m3|m³|skr)/.test(after);
+  const isNamed = /(?:radij\w*|udens|skaititaj\w*)\s*(?:ir|:|-|=)?$/.test(before);
+  if (isDateOrOrdinal || !(before === "" || hasUnit || isNamed)) {
+    return null;
+  }
+
+  const currentValue = parseNumericToken(only[0]);
+  return currentValue === null
+    ? null
+    : { label: meter.label, meterNumber: meter.meterNumber, currentValue };
+}
+
 function resolveConfidence(
   clientNumber: string | undefined,
   readings: ParsedEmailReading[],
@@ -830,32 +1004,61 @@ function parseMeterEmailWithCurrentNumberMode(subject: string, body: string): Pa
 
   const colonData = extractColonStructuredData(combined);
   const splitData = extractClientEqualsSplitReadings(combined);
+  const template = extractQuotedTemplate(body);
   const clientNumber =
-    colonData.clientNumber ?? splitData.clientNumber ?? extractClientNumber(combined);
+    colonData.clientNumber ??
+    splitData.clientNumber ??
+    extractClientNumber(combined) ??
+    template?.clientNumber;
   const addressHint = extractAddressHint(subjectText, bodyText);
 
   if (!clientNumber && !addressHint) {
     warnings.push("Nav atrasts klienta numurs vai adrese.");
   }
 
-  const readings = dedupeReadings([
-    ...splitData.readings,
+  const identified = [
     ...colonData.readings,
     ...extractMeterTableReadings(combined),
     ...extractM3LocationReadings(combined),
     ...extractSemicolonLabeledReadings(combined),
     ...extractLabeledDashReadings(combined),
-    ...extractEqualsRangeReadings(combined),
-    ...extractRadijumsReading(combined),
-    ...extractAddressDashReading(combined),
-    ...extractInlineRangeReadings(combined),
-  ]);
+  ];
+
+  // Skaitļus bez etiķetes min tikai tad, ja e-pastā nav neviena skaidri nosaukta rādījuma.
+  const freeText = identified.length > 0 ? "" : removeContactDetails(combined);
+  const anonymous = freeText
+    ? [
+        ...splitData.readings,
+        ...extractEqualsRangeReadings(freeText),
+        ...extractRadijumsReading(freeText),
+        ...extractAddressDashReading(freeText),
+        ...extractInlineRangeReadings(freeText),
+      ]
+    : [];
+
+  const fromReply = [...identified, ...anonymous];
+  if (fromReply.length === 0 && template && template.clientNumber === clientNumber) {
+    fromReply.push(...filledTemplateReadings(template));
+
+    const bareReading = fromReply.length === 0 ? extractBareReplyReading(bodyText, template) : null;
+    if (bareReading) {
+      fromReply.push(bareReading);
+    }
+  }
+
+  const foundReadings = dedupeReadings(fromReply).filter(
+    (reading) => reading.currentValue < MAX_READING_VALUE,
+  );
+  // Bez klienta, adreses un skaitītāja numura tas ir parasts teksts, kas jāapskata cilvēkam.
+  const isPlainText =
+    !clientNumber && !addressHint && !foundReadings.some((reading) => reading.meterNumber);
+  const readings = isPlainText ? [] : foundReadings;
 
   if (readings.length === 0) {
     warnings.push("Nav atrasts neviens rādījums.");
   }
 
-  if (subjectText.trim() && !bodyText.trim()) {
+  if (subjectText.trim() && !bodyText.trim() && readings.length === 0) {
     warnings.push("Teksts tikai e-pasta tēmā — pārbaudiet tēmu manuāli.");
   }
 

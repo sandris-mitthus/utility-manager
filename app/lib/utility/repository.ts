@@ -154,6 +154,15 @@ type ContactSettingsRow = {
   readings_report_last_error?: string | null;
   readings_report_sent_schedule?: string | null;
   high_consumption_alert_m3?: number | string | null;
+  high_consumption_alert_business_m3?: number | string | null;
+  consumption_email_private_enabled?: boolean | null;
+  consumption_email_private_since?: string | null;
+  consumption_email_business_enabled?: boolean | null;
+  consumption_email_business_since?: string | null;
+  consumption_email_lower_enabled?: boolean | null;
+  consumption_email_lower_since?: string | null;
+  consumption_email_last_run_at?: string | null;
+  consumption_email_last_error?: string | null;
 };
 
 type SubmissionRow = {
@@ -183,7 +192,18 @@ const CONTACT_SETTINGS_BASE_COLUMNS = ["email", "sms_number", "whatsapp_number",
 const CONTACT_SETTINGS_ADMIN_COLUMNS = ["imap_host", "email_password"];
 const READING_TEMPLATE_COLUMNS = ["reading_submission_template"];
 const READING_WINDOW_COLUMNS = ["reading_window_days"];
-const HIGH_CONSUMPTION_ALERT_COLUMNS = ["high_consumption_alert_m3"];
+const HIGH_CONSUMPTION_ALERT_COLUMNS = [
+  "high_consumption_alert_m3",
+  "high_consumption_alert_business_m3",
+  "consumption_email_private_enabled",
+  "consumption_email_private_since",
+  "consumption_email_business_enabled",
+  "consumption_email_business_since",
+  "consumption_email_lower_enabled",
+  "consumption_email_lower_since",
+  "consumption_email_last_run_at",
+  "consumption_email_last_error",
+];
 const WHATSAPP_PUBLIC_COLUMNS = ["whatsapp_mode", "whatsapp_message_template"];
 const WHATSAPP_ADMIN_COLUMNS = [
   "whatsapp_phone_number_id",
@@ -287,7 +307,7 @@ function buildContactSettingsColumns(includeAdminFields: boolean): string {
     columns.push(...READING_WINDOW_COLUMNS);
   }
 
-  if (highConsumptionAlertColumnAvailable !== false) {
+  if (includeAdminFields && highConsumptionAlertColumnAvailable !== false) {
     columns.push(...HIGH_CONSUMPTION_ALERT_COLUMNS);
   }
 
@@ -355,7 +375,7 @@ function markMissingOptionalContactSettingsColumn(message: string | undefined): 
 
   if (
     highConsumptionAlertColumnAvailable !== false &&
-    isMissingColumnError(message, "high_consumption_alert_m3")
+    HIGH_CONSUMPTION_ALERT_COLUMNS.some((column) => isMissingColumnError(message, column))
   ) {
     highConsumptionAlertColumnAvailable = false;
     return true;
@@ -508,6 +528,17 @@ function mapAdminSettings(row: ContactSettingsRow): AdminContactSettings {
     highConsumptionAlertM3: normalizeHighConsumptionAlertM3(
       Number(row.high_consumption_alert_m3 ?? 0),
     ),
+    highConsumptionAlertBusinessM3: normalizeHighConsumptionAlertM3(
+      Number(row.high_consumption_alert_business_m3 ?? 0),
+    ),
+    consumptionEmailPrivateEnabled: row.consumption_email_private_enabled === true,
+    consumptionEmailPrivateSince: row.consumption_email_private_since ?? null,
+    consumptionEmailBusinessEnabled: row.consumption_email_business_enabled === true,
+    consumptionEmailBusinessSince: row.consumption_email_business_since ?? null,
+    consumptionEmailLowerEnabled: row.consumption_email_lower_enabled === true,
+    consumptionEmailLowerSince: row.consumption_email_lower_since ?? null,
+    consumptionEmailLastRunAt: row.consumption_email_last_run_at ?? null,
+    consumptionEmailLastError: row.consumption_email_last_error?.trim() ?? "",
   };
 }
 
@@ -1181,6 +1212,55 @@ export async function loadAdminSubmissions(submissionsMonth = getCurrentMonthKey
   return enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters);
 }
 
+/** Iesniegumi, kas saglabāti vai laboti kopš norādītā laika, vecākie vispirms. */
+export async function loadSubmissionsSince(sinceIso: string): Promise<UtilitySubmission[]> {
+  requireDb();
+  const supabase = createAdminClient();
+  const rows: SubmissionRow[] = [];
+
+  for (let from = 0; ; from += ADMIN_DATA_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("readings_submissions")
+      .select(SUBMISSION_SELECT_COLUMNS)
+      .gte("submitted_at", sinceIso)
+      .order("submitted_at")
+      .order("id")
+      .range(from, from + ADMIN_DATA_PAGE_SIZE - 1);
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    rows.push(...((data ?? []) as SubmissionRow[]));
+    if ((data ?? []).length < ADMIN_DATA_PAGE_SIZE) {
+      return rows.map(mapSubmission);
+    }
+  }
+}
+
+export async function loadClientsWithMeters(
+  clientIds: string[],
+): Promise<Map<string, { client: UtilityClient; meters: UtilityMeter[] }>> {
+  requireDb();
+  const supabase = createAdminClient();
+  const loaded = new Map<string, { client: UtilityClient; meters: UtilityMeter[] }>();
+
+  for (let index = 0; index < clientIds.length; index += 100) {
+    const ids = clientIds.slice(index, index + 100);
+    const [clientRows, meters] = await Promise.all([
+      loadClientRowsByIds(supabase, ids),
+      loadMeterRowsForClientIds(supabase, ids),
+    ]);
+    for (const row of clientRows) {
+      loaded.set(row.id, {
+        client: mapClientRow(row),
+        meters: meters.filter((meter) => meter.clientId === row.id),
+      });
+    }
+  }
+
+  return loaded;
+}
+
 export async function loadClientMonthSubmission(
   clientId: string,
   month: string,
@@ -1451,7 +1531,7 @@ async function loadTargetedAdminSubmissionBoardView(
     },
     highlightCounts: countAdminSubmissionHighlights(
       submittedCountBoard.submittedRows,
-      settings.highConsumptionAlertM3,
+      settings,
     ),
     submitted: {
       rows: submittedBoard.submittedRows,
@@ -1514,18 +1594,18 @@ export async function loadAdminSubmissionBoardView(options: {
     }
 
     const board = await loadCachedAdminSubmissionBoard(options.month);
-    const consumptionAlertM3 = (await loadAdminSettings()).highConsumptionAlertM3;
+    const limits = await loadAdminSettings();
     const queriedSubmittedRows = filterAdminSubmissionRows(board.submittedRows, query);
     const submittedRows = filterAdminSubmissionRows(
       queriedSubmittedRows,
       "",
       highlight,
-      consumptionAlertM3,
+      limits,
     );
     const pendingRows = filterAdminSubmissionRows(board.pendingRows, query);
     return {
       summary: board.summary,
-      highlightCounts: countAdminSubmissionHighlights(queriedSubmittedRows, consumptionAlertM3),
+      highlightCounts: countAdminSubmissionHighlights(queriedSubmittedRows, limits),
       submitted: sliceAdminSubmissionGroup(submittedRows, submittedOffset, submittedLimit),
       pending: sliceAdminSubmissionGroup(pendingRows, pendingOffset, pendingLimit),
     };
@@ -1579,7 +1659,7 @@ async function loadAdminReadingsExportInput(month: string): Promise<ReadingsExpo
     meters,
     submissions: enrichSubmissionsWithBaselines(submissions, meters),
     month,
-    highConsumptionAlertM3: settings.highConsumptionAlertM3,
+    consumptionLimits: settings,
   };
 }
 
@@ -1938,13 +2018,33 @@ function buildContactSettingsUpdatePayload(
     if (highConsumptionAlertColumnAvailable === false) {
       if (normalizeHighConsumptionAlertM3(settings.highConsumptionAlertM3) > 0) {
         throw new Error(
-          "Patēriņa brīdinājuma lauks vēl nav aktivizēts datubāzē. Palaidiet migrāciju 036_high_consumption_alert_m3.sql un mēģiniet vēlreiz.",
+          "Patēriņa brīdinājuma lauks vēl nav aktivizēts datubāzē. Palaidiet migrāciju 039_lower_reading_emails.sql un mēģiniet vēlreiz.",
         );
       }
     } else {
       payload.high_consumption_alert_m3 = normalizeHighConsumptionAlertM3(
         settings.highConsumptionAlertM3,
       );
+    }
+  }
+
+  if (highConsumptionAlertColumnAvailable !== false) {
+    if (settings.highConsumptionAlertBusinessM3 !== undefined) {
+      payload.high_consumption_alert_business_m3 = normalizeHighConsumptionAlertM3(
+        settings.highConsumptionAlertBusinessM3,
+      );
+    }
+
+    if (settings.consumptionEmailPrivateEnabled !== undefined) {
+      payload.consumption_email_private_enabled = settings.consumptionEmailPrivateEnabled;
+    }
+
+    if (settings.consumptionEmailBusinessEnabled !== undefined) {
+      payload.consumption_email_business_enabled = settings.consumptionEmailBusinessEnabled;
+    }
+
+    if (settings.consumptionEmailLowerEnabled !== undefined) {
+      payload.consumption_email_lower_enabled = settings.consumptionEmailLowerEnabled;
     }
   }
 
@@ -2061,6 +2161,43 @@ function buildContactSettingsUpdatePayload(
   return payload;
 }
 
+/**
+ * E-pastus sūta tikai par rādījumiem, kas iesniegti pēc slēdža ieslēgšanas.
+ * Patēriņa slēdzis bez robežas nevar būt ieslēgts. Mazākiem rādījumiem robežas nav.
+ */
+async function applyConsumptionEmailStart(
+  payload: Record<string, string | number | boolean | null>,
+): Promise<void> {
+  const kinds = [
+    ["private", "Private", "high_consumption_alert_m3", "highConsumptionAlertM3"],
+    ["business", "Business", "high_consumption_alert_business_m3", "highConsumptionAlertBusinessM3"],
+    ["lower", "Lower", null, null],
+  ] as const;
+  if (
+    !kinds.some(
+      ([kind, , column]) =>
+        payload[`consumption_email_${kind}_enabled`] !== undefined ||
+        (column !== null && payload[column] !== undefined),
+    )
+  ) {
+    return;
+  }
+
+  const current = await loadAdminSettings();
+  for (const [kind, field, column, limitField] of kinds) {
+    const wasEnabled = current[`consumptionEmail${field}Enabled`];
+    const hasLimit = column === null || Number(payload[column] ?? current[limitField]) > 0;
+    const enabled = (payload[`consumption_email_${kind}_enabled`] ?? wasEnabled) === true && hasLimit;
+    if (enabled === wasEnabled) {
+      delete payload[`consumption_email_${kind}_enabled`];
+      continue;
+    }
+
+    payload[`consumption_email_${kind}_enabled`] = enabled;
+    payload[`consumption_email_${kind}_since`] = enabled ? new Date().toISOString() : null;
+  }
+}
+
 export async function updateContactSettings(
   settings: ContactSettingsUpdate,
 ): Promise<AdminContactSettings> {
@@ -2089,6 +2226,8 @@ export async function updateContactSettings(
         delete payload.readings_report_sent_schedule;
       }
     }
+
+    await applyConsumptionEmailStart(payload);
 
     const update = await supabase
       .from("contact_settings")

@@ -82,8 +82,19 @@ export type AdminContactSettings = PublicContactSettings & {
   readingsReportLastSentAt: string | null;
   readingsReportLastSentMonth: string;
   readingsReportLastError: string;
-  /** 0 = rindas neatzīmēt. Citādi sarkanīgs fons, ja patēriņš ir lielāks. */
+  /** Privātpersonām. 0 = neatzīmēt. Citādi sarkanīgs fons, ja patēriņš ir vienāds vai lielāks. */
   highConsumptionAlertM3: number;
+  /** Tas pats juridiskām personām (SIA). */
+  highConsumptionAlertBusinessM3: number;
+  consumptionEmailPrivateEnabled: boolean;
+  consumptionEmailPrivateSince: string | null;
+  consumptionEmailBusinessEnabled: boolean;
+  consumptionEmailBusinessSince: string | null;
+  /** E-pasts arī tad, ja rādījums ir mazāks par iepriekšējo. Attiecas uz visiem klientiem. */
+  consumptionEmailLowerEnabled: boolean;
+  consumptionEmailLowerSince: string | null;
+  consumptionEmailLastRunAt: string | null;
+  consumptionEmailLastError: string;
 };
 
 export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
@@ -101,6 +112,10 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   readingsReportSendDay?: number | null;
   readingsReportSendTime?: string;
   highConsumptionAlertM3?: number;
+  highConsumptionAlertBusinessM3?: number;
+  consumptionEmailPrivateEnabled?: boolean;
+  consumptionEmailBusinessEnabled?: boolean;
+  consumptionEmailLowerEnabled?: boolean;
   appName?: string;
   publicSiteUrl?: string;
 };
@@ -137,6 +152,10 @@ export type EmailInboxMessage = {
   submissionMonth: string | null;
   submissionClientId: string | null;
   submissionImportError: string;
+  forwardedAt: string | null;
+  forwardedTo: string;
+  forwardAttempts: number;
+  forwardError: string;
 };
 
 export type EmailFetchState = {

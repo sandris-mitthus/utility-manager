@@ -53,6 +53,9 @@ type ResendMessage = {
   text: string;
   html?: string;
   attachments?: ResendAttachment[];
+  replyTo?: string;
+  /** Resend 24 stundas nesūta otru vēstuli ar to pašu atslēgu. */
+  idempotencyKey?: string;
 };
 
 export type EmailAttachment = {
@@ -97,16 +100,18 @@ export class ResendRequestError extends Error {
 }
 
 async function postResendEmail(credentials: ResendCredentials, message: ResendMessage): Promise<void> {
+  const replyTo = message.replyTo || credentials.replyToEmail;
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${credentials.apiKey}`,
       "Content-Type": "application/json",
+      ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}),
     },
     body: JSON.stringify({
       from: credentials.fromEmail,
       to: message.to,
-      ...(credentials.replyToEmail ? { reply_to: credentials.replyToEmail } : {}),
+      ...(replyTo ? { reply_to: replyTo } : {}),
       subject: message.subject,
       text: message.text,
       ...(message.html ? { html: message.html } : {}),

@@ -234,7 +234,7 @@ export async function sendReadingsReportNow(month: string): Promise<ReadingsRepo
   const row = await loadReportRow();
   const email = row.readings_report_email?.trim() ?? "";
   if (!isValidEmail(email)) {
-    throw new Error("Iestatījumos norādiet e-pastu, uz kuru sūtīt atskaiti.");
+    throw new Error("Sadaļā Epasti norādiet e-pastu, uz kuru sūtīt atskaiti.");
   }
 
   const lock = await acquireReportLock();

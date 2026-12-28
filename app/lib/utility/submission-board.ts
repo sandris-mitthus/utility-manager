@@ -5,6 +5,11 @@ import {
   normalizeLookup,
 } from "@/app/lib/utility/helpers";
 import {
+  consumptionLimitForClient,
+  isHighConsumption,
+  type ConsumptionLimits,
+} from "@/app/lib/utility/consumption-alert";
+import {
   readingSourceLabel,
   type ReadingSource,
 } from "@/app/lib/utility/reading-source";
@@ -265,14 +270,11 @@ export function meterReadingIsLower(
 
 export function submissionRowHasHighConsumption(
   row: AdminSubmissionBoardRow,
-  consumptionAlertM3: number,
+  limits: ConsumptionLimits,
 ): boolean {
-  return (
-    consumptionAlertM3 > 0 &&
-    row.meters.some((meter) => {
-      const consumption = meterSubmissionConsumption(row, meter);
-      return consumption !== null && consumption > consumptionAlertM3;
-    })
+  const limitM3 = consumptionLimitForClient(row.client.name, limits);
+  return row.meters.some((meter) =>
+    isHighConsumption(meterSubmissionConsumption(row, meter), limitM3),
   );
 }
 
@@ -282,13 +284,13 @@ export function submissionRowHasLowerReading(row: AdminSubmissionBoardRow): bool
 
 export function countAdminSubmissionHighlights(
   rows: AdminSubmissionBoardRow[],
-  consumptionAlertM3: number,
+  limits: ConsumptionLimits,
 ): AdminSubmissionHighlightCounts {
   let high = 0;
   let lower = 0;
 
   for (const row of rows) {
-    if (submissionRowHasHighConsumption(row, consumptionAlertM3)) {
+    if (submissionRowHasHighConsumption(row, limits)) {
       high += 1;
     }
     if (submissionRowHasLowerReading(row)) {
@@ -306,10 +308,10 @@ export function countAdminSubmissionHighlights(
 export function submissionRowMatchesHighlight(
   row: AdminSubmissionBoardRow,
   highlight: AdminSubmissionHighlightFilter,
-  consumptionAlertM3: number,
+  limits: ConsumptionLimits,
 ): boolean {
   if (highlight === "high") {
-    return submissionRowHasHighConsumption(row, consumptionAlertM3);
+    return submissionRowHasHighConsumption(row, limits);
   }
 
   if (highlight === "lower") {
@@ -323,7 +325,7 @@ export function filterAdminSubmissionRows(
   rows: AdminSubmissionBoardRow[],
   query: string,
   highlight: AdminSubmissionHighlightFilter = "all",
-  consumptionAlertM3 = 0,
+  limits: ConsumptionLimits = { highConsumptionAlertM3: 0, highConsumptionAlertBusinessM3: 0 },
 ): AdminSubmissionBoardRow[] {
   const trimmed = query.trim();
   return rows.filter((row) => {
@@ -331,6 +333,6 @@ export function filterAdminSubmissionRows(
       return false;
     }
 
-    return submissionRowMatchesHighlight(row, highlight, consumptionAlertM3);
+    return submissionRowMatchesHighlight(row, highlight, limits);
   });
 }

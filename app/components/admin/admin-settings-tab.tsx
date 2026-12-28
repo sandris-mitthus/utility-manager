@@ -17,9 +17,8 @@ import { IconInput } from "@/app/components/ui/icon-input";
 import { IconCalendar, IconGauge, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
-import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
+import { AdminConsumptionAlertCron } from "@/app/components/admin/admin-consumption-alert-cron";
 import { AdminLogoField } from "@/app/components/admin/admin-logo-field";
-import { AdminReadingsReportCard } from "@/app/components/admin/admin-readings-report-card";
 
 type FeedbackState = {
   message: string;
@@ -48,7 +47,102 @@ function toDraft(settings: AdminContactSettings, appName: string, publicSiteUrl:
     readingSubmissionTemplate: settings.readingSubmissionTemplate,
     readingWindowDays: settings.readingWindowDays,
     highConsumptionAlertM3: settings.highConsumptionAlertM3 ?? 0,
+    highConsumptionAlertBusinessM3: settings.highConsumptionAlertBusinessM3 ?? 0,
+    consumptionEmailPrivateEnabled: settings.consumptionEmailPrivateEnabled === true,
+    consumptionEmailBusinessEnabled: settings.consumptionEmailBusinessEnabled === true,
+    consumptionEmailLowerEnabled: settings.consumptionEmailLowerEnabled === true,
   };
+}
+
+function EmailSwitch({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        checked ? "bg-emerald-600" : "bg-zinc-300"
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 size-5 rounded-full bg-white transition-transform ${
+          checked ? "left-5" : "left-0.5"
+        }`}
+      />
+    </button>
+  );
+}
+
+/** Patēriņa robeža un aiz tās slēdzis, vai par to sūtīt e-pastu iesniedzējam. */
+function ConsumptionLimitField({
+  id,
+  label,
+  switchLabel,
+  hint,
+  value,
+  emailEnabled,
+  disabled,
+  onValueChange,
+  onEmailEnabledChange,
+}: {
+  id: string;
+  label: string;
+  switchLabel: string;
+  hint: string;
+  value: number;
+  emailEnabled: boolean;
+  disabled: boolean;
+  onValueChange: (value: number) => void;
+  onEmailEnabledChange: (enabled: boolean) => void;
+}) {
+  const checked = emailEnabled && value > 0;
+
+  return (
+    <div>
+      <label htmlFor={id} className={labelClassName}>
+        {label}
+      </label>
+      <div className="mt-1 flex items-center gap-3">
+        <IconInput
+          id={id}
+          type="number"
+          min={0}
+          max={999999.999}
+          step={0.001}
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => {
+            const next = Number(event.target.value.replace(",", "."));
+            onValueChange(Number.isFinite(next) ? Math.min(999999.999, Math.max(0, next)) : 0);
+          }}
+          placeholder="0"
+          icon={<IconGauge className="size-4" />}
+          wrapperClassName="min-w-0 flex-1"
+        />
+        <EmailSwitch
+          label={switchLabel}
+          checked={checked}
+          disabled={disabled || value <= 0}
+          onChange={onEmailEnabledChange}
+        />
+        <span className="shrink-0 text-sm text-zinc-600">Sūtīt e-pastu</span>
+      </div>
+      <p className="mt-1 text-xs text-zinc-500">{hint}</p>
+    </div>
+  );
 }
 
 export function AdminSettingsTab() {
@@ -58,6 +152,11 @@ export function AdminSettingsTab() {
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [pendingAction, setPendingAction] = useState<"save" | null>(null);
   const isBusy = pendingAction !== null;
+  const privateEmails = draft.consumptionEmailPrivateEnabled && draft.highConsumptionAlertM3 > 0;
+  const businessEmails =
+    draft.consumptionEmailBusinessEnabled && draft.highConsumptionAlertBusinessM3 > 0;
+  const lowerEmails = draft.consumptionEmailLowerEnabled;
+  const savedSettings = state.settings;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -82,6 +181,10 @@ export function AdminSettingsTab() {
         readingSubmissionTemplate: draft.readingSubmissionTemplate.trim(),
         readingWindowDays: draft.readingWindowDays,
         highConsumptionAlertM3: draft.highConsumptionAlertM3,
+        highConsumptionAlertBusinessM3: draft.highConsumptionAlertBusinessM3,
+        consumptionEmailPrivateEnabled: privateEmails,
+        consumptionEmailBusinessEnabled: businessEmails,
+        consumptionEmailLowerEnabled: lowerEmails,
       });
 
       if (!result.ok) {
@@ -102,8 +205,8 @@ export function AdminSettingsTab() {
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
             Sistēmas nosaukums, publiskais domēns, rādījumu periods, tālruņi un kopējamais rādījumu
-            teksts. Jautājumi ir sadaļā FAQ. WhatsApp ir savā sadaļā. E-pasta konts, atgādinājumi un
-            ievākšana ir sadaļā Epasti.
+            teksts. Jautājumi ir sadaļā FAQ. WhatsApp ir savā sadaļā. E-pasta konts, atgādinājumi,
+            ievākšana, atskaites nosūtīšana un demo e-pasts ir sadaļā Epasti.
           </p>
         </div>
 
@@ -179,36 +282,71 @@ export function AdminSettingsTab() {
           }
         />
 
-        <div>
-          <label htmlFor="settings-high-consumption" className={labelClassName}>
-            Patēriņa brīdinājums, m³
-          </label>
-          <IconInput
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <ConsumptionLimitField
             id="settings-high-consumption"
-            type="number"
-            min={0}
-            max={999999.999}
-            step={0.001}
-            inputMode="decimal"
+            label="Patēriņa brīdinājums privātpersonām, m³"
+            switchLabel="Sūtīt e-pastu privātpersonām par lielu patēriņu"
+            hint="Ja patēriņš ir vienāds ar šo lielumu vai lielāks, rādījums ir sarkans. 0 nozīmē neatzīmēt."
             value={draft.highConsumptionAlertM3}
-            onChange={(event) => {
-              const next = Number(event.target.value.replace(",", "."));
-              setDraft({
-                ...draft,
-                highConsumptionAlertM3: Number.isFinite(next)
-                  ? Math.min(999999.999, Math.max(0, next))
-                  : 0,
-              });
-            }}
-            placeholder="0"
-            icon={<IconGauge className="size-4" />}
-            wrapperClassName="mt-1"
+            emailEnabled={draft.consumptionEmailPrivateEnabled}
+            disabled={isBusy}
+            onValueChange={(value) => setDraft({ ...draft, highConsumptionAlertM3: value })}
+            onEmailEnabledChange={(enabled) =>
+              setDraft({ ...draft, consumptionEmailPrivateEnabled: enabled })
+            }
           />
+          <ConsumptionLimitField
+            id="settings-high-consumption-business"
+            label="Patēriņa brīdinājums juridiskām personām, m³"
+            switchLabel="Sūtīt e-pastu juridiskām personām par lielu patēriņu"
+            hint="Klienti, kuru nosaukumā ir «SIA» vai «Sabiedrība ar ierobežotu atbildību». 0 nozīmē neatzīmēt."
+            value={draft.highConsumptionAlertBusinessM3}
+            emailEnabled={draft.consumptionEmailBusinessEnabled}
+            disabled={isBusy}
+            onValueChange={(value) =>
+              setDraft({ ...draft, highConsumptionAlertBusinessM3: value })
+            }
+            onEmailEnabledChange={(enabled) =>
+              setDraft({ ...draft, consumptionEmailBusinessEnabled: enabled })
+            }
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center gap-3">
+            <EmailSwitch
+              label="Sūtīt e-pastu, ja rādījums ir mazāks par iepriekšējo"
+              checked={lowerEmails}
+              disabled={isBusy}
+              onChange={(enabled) => setDraft({ ...draft, consumptionEmailLowerEnabled: enabled })}
+            />
+            <span className="text-sm text-zinc-600">
+              Sūtīt e-pastu, ja rādījums ir mazāks par iepriekšējo
+            </span>
+          </div>
           <p className="mt-1 text-xs text-zinc-500">
-            0 nozīmē neatzīmēt. Ja skaitītāja patēriņš ir lielāks par šo lielumu, e-pasta
-            vai rādījumu rinda ir sarkanīga.
+            Attiecas uz visiem klientiem neatkarīgi no m³ robežas.
           </p>
         </div>
+
+        {privateEmails || businessEmails || lowerEmails ? (
+          <AdminConsumptionAlertCron
+            unsaved={
+              privateEmails !== savedSettings.consumptionEmailPrivateEnabled ||
+              businessEmails !== savedSettings.consumptionEmailBusinessEnabled ||
+              lowerEmails !== savedSettings.consumptionEmailLowerEnabled
+            }
+            refreshKey={[
+              savedSettings.highConsumptionAlertM3,
+              savedSettings.highConsumptionAlertBusinessM3,
+              savedSettings.consumptionEmailPrivateSince,
+              savedSettings.consumptionEmailBusinessSince,
+              savedSettings.consumptionEmailLowerSince,
+            ].join("|")}
+            onFeedback={setFeedback}
+          />
+        ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -276,10 +414,6 @@ Kanalizācija: KANALIZĀCIJAS RĀDĪJUMI`}
           </ActionButton>
         </div>
       </form>
-
-      <AdminReadingsReportCard />
-
-      <AdminDemoEmailCard />
 
       {feedback ? (
         <FeedbackToast

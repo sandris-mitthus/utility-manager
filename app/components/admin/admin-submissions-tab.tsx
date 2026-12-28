@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import {
+  consumptionLimitForClient,
+  isHighConsumption,
+  type ConsumptionLimits,
+} from "@/app/lib/utility/consumption-alert";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import {
   FeedbackToast,
@@ -111,7 +116,6 @@ export function AdminSubmissionsTab({
 }) {
   const { csrfToken, state, reloadSettings } = useAdminData();
   const canSendReport = Boolean(state.settings.readingsReportEmail.trim());
-  const consumptionAlertM3 = state.settings.highConsumptionAlertM3 ?? 0;
   const currentMonth = getCurrentMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(initialMonth ?? currentMonth);
   const [pendingAction, setPendingAction] = useState<"csv" | "send" | null>(null);
@@ -744,7 +748,7 @@ export function AdminSubmissionsTab({
               total={submittedGroup.total}
               loadingMore={submittedGroup.loadingMore}
               searching={searching}
-              consumptionAlertM3={consumptionAlertM3}
+              consumptionLimits={state.settings}
               onLoadMore={loadMoreSubmitted}
             />
           ) : (
@@ -759,7 +763,7 @@ export function AdminSubmissionsTab({
               total={pendingGroup.total}
               loadingMore={pendingGroup.loadingMore}
               searching={searching}
-              consumptionAlertM3={consumptionAlertM3}
+              consumptionLimits={state.settings}
               onLoadMore={loadMorePending}
             />
           )}
@@ -790,7 +794,7 @@ function SubmissionGroup({
   total,
   loadingMore,
   searching,
-  consumptionAlertM3,
+  consumptionLimits,
   onLoadMore,
 }: {
   title: string;
@@ -799,7 +803,7 @@ function SubmissionGroup({
   total: number;
   loadingMore: boolean;
   searching: boolean;
-  consumptionAlertM3: number;
+  consumptionLimits: ConsumptionLimits;
   onLoadMore: () => void;
 }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -855,7 +859,7 @@ function SubmissionGroup({
                   <tr
                     key={row.client.id}
                     className={`align-top text-zinc-800 ${
-                      submissionRowHasHighConsumption(row, consumptionAlertM3)
+                      submissionRowHasHighConsumption(row, consumptionLimits)
                         ? "bg-red-100"
                         : submissionRowHasLowerReading(row)
                           ? "bg-yellow-100"
@@ -907,10 +911,10 @@ function SubmissionGroup({
                           const sourceLabel = readingSourceLabel(
                             row.submission?.sources?.[meter.id],
                           );
-                          const highConsumption =
-                            consumptionAlertM3 > 0 &&
-                            consumption !== null &&
-                            consumption > consumptionAlertM3;
+                          const highConsumption = isHighConsumption(
+                            consumption,
+                            consumptionLimitForClient(row.client.name, consumptionLimits),
+                          );
                           const lowerReading = meterReadingIsLower(row, meter);
 
                           return (

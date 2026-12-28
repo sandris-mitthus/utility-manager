@@ -27,10 +27,14 @@ type InboxRow = {
   submission_month: string | null;
   submission_client_id: string | null;
   submission_import_error: string;
+  forwarded_at: string | null;
+  forwarded_to: string;
+  forward_attempts: number;
+  forward_error: string;
 };
 
 const INBOX_SELECT_COLUMNS =
-  "id, imap_uid, message_id, from_address, subject, body_text, received_at, parsed, parse_status, fetched_at, submission_imported_at, submission_month, submission_client_id, submission_import_error";
+  "id, imap_uid, message_id, from_address, subject, body_text, received_at, parsed, parse_status, fetched_at, submission_imported_at, submission_month, submission_client_id, submission_import_error, forwarded_at, forwarded_to, forward_attempts, forward_error";
 
 type FetchStateRow = {
   last_imap_uid: number;
@@ -94,6 +98,10 @@ function mapInboxRow(row: InboxRow): EmailInboxMessage {
     submissionMonth: row.submission_month,
     submissionClientId: row.submission_client_id,
     submissionImportError: row.submission_import_error ?? "",
+    forwardedAt: row.forwarded_at ?? null,
+    forwardedTo: row.forwarded_to ?? "",
+    forwardAttempts: Number(row.forward_attempts ?? 0),
+    forwardError: row.forward_error ?? "",
   };
 }
 
@@ -159,6 +167,95 @@ export async function listEmailInboxMessages(limit = EMAIL_INBOX_LIST_LIMIT): Pr
   }
 
   return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
+/** Neieliktie un nepārsūtītie e-pasti, vecākie vispirms. */
+export async function listUnforwardedEmails(): Promise<EmailInboxMessage[]> {
+  requireDb();
+  const { data, error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .select(INBOX_SELECT_COLUMNS)
+    .is("submission_imported_at", null)
+    .is("forwarded_at", null)
+    .order("received_at", { ascending: true, nullsFirst: false })
+    .order("id", { ascending: true })
+    .limit(EMAIL_INBOX_LIST_LIMIT);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
+/** Skaits kartei „Teksta e-pastu pārsūtīšana”. */
+export async function countForwardedEmails(): Promise<number> {
+  requireDb();
+  const { count, error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .select("id", { count: "exact", head: true })
+    .not("forwarded_at", "is", null);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return count ?? 0;
+}
+
+/** Rezervē e-pastu pirms sūtīšanas, lai divi vienlaicīgi izsaukumi to nenosūtītu divreiz. */
+export async function claimEmailForward(message: EmailInboxMessage): Promise<boolean> {
+  requireDb();
+  const { data, error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .update({ forward_attempts: message.forwardAttempts + 1 })
+    .eq("id", message.id)
+    .eq("forward_attempts", message.forwardAttempts)
+    .is("forwarded_at", null)
+    .is("submission_imported_at", null)
+    .select("id");
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).length > 0;
+}
+
+export async function finishEmailForward(
+  id: string,
+  result: { forwardedTo: string } | { error: string; attempts: number },
+): Promise<void> {
+  requireDb();
+  const { error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .update(
+      "forwardedTo" in result
+        ? {
+            forwarded_at: new Date().toISOString(),
+            forwarded_to: result.forwardedTo,
+            forward_error: "",
+          }
+        : { forward_error: result.error.slice(0, 500), forward_attempts: result.attempts },
+    )
+    .eq("id", id);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function resetEmailForwardAttempts(): Promise<void> {
+  requireDb();
+  const { error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .update({ forward_attempts: 0, forward_error: "" })
+    .is("forwarded_at", null)
+    .gt("forward_attempts", 0);
+
+  if (error) {
+    throw new Error(error.message);
+  }
 }
 
 export async function getEmailInboxMessage(id: string): Promise<EmailInboxMessage | null> {
