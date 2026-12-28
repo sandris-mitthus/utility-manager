@@ -46,6 +46,7 @@ import {
 } from "@/app/lib/utility/meter-list";
 import {
   buildAdminSubmissionBoard,
+  countAdminSubmissionHighlights,
   filterAdminSubmissionRows,
   sliceAdminSubmissionGroup,
   type AdminSubmissionBoard,
@@ -1414,7 +1415,7 @@ async function loadTargetedAdminSubmissionBoardView(
     }),
   ]);
 
-  const [submittedBoard, pendingBoard] = await Promise.all([
+  const [submittedBoard, pendingBoard, submittedClientRows, settings] = await Promise.all([
     buildBoardRowsForClients(
       supabase,
       month,
@@ -1429,7 +1430,16 @@ async function loadTargetedAdminSubmissionBoardView(
       submissions,
       submittedClientMeters,
     ),
+    loadClientRowsByIds(supabase, fullySubmittedIds),
+    loadAdminSettings(),
   ]);
+  const submittedCountBoard = await buildBoardRowsForClients(
+    supabase,
+    month,
+    submittedClientRows,
+    submissions,
+    submittedClientMeters,
+  );
 
   return {
     summary: {
@@ -1439,6 +1449,10 @@ async function loadTargetedAdminSubmissionBoardView(
       meterCount,
       submittedMeterCount,
     },
+    highlightCounts: countAdminSubmissionHighlights(
+      submittedCountBoard.submittedRows,
+      settings.highConsumptionAlertM3,
+    ),
     submitted: {
       rows: submittedBoard.submittedRows,
       total: submittedPage.total,
@@ -1500,17 +1514,18 @@ export async function loadAdminSubmissionBoardView(options: {
     }
 
     const board = await loadCachedAdminSubmissionBoard(options.month);
-    const consumptionAlertM3 =
-      highlight === "high" ? (await loadAdminSettings()).highConsumptionAlertM3 : 0;
+    const consumptionAlertM3 = (await loadAdminSettings()).highConsumptionAlertM3;
+    const queriedSubmittedRows = filterAdminSubmissionRows(board.submittedRows, query);
     const submittedRows = filterAdminSubmissionRows(
-      board.submittedRows,
-      query,
+      queriedSubmittedRows,
+      "",
       highlight,
       consumptionAlertM3,
     );
     const pendingRows = filterAdminSubmissionRows(board.pendingRows, query);
     return {
       summary: board.summary,
+      highlightCounts: countAdminSubmissionHighlights(queriedSubmittedRows, consumptionAlertM3),
       submitted: sliceAdminSubmissionGroup(submittedRows, submittedOffset, submittedLimit),
       pending: sliceAdminSubmissionGroup(pendingRows, pendingOffset, pendingLimit),
     };

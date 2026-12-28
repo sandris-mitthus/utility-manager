@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.56` (see [Changelog](#changelog))
+**Current version:** `1.0.57` (see [Changelog](#changelog))
 
 ---
 
@@ -19,7 +19,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 ### Starter UI
 
 - **Sākums** (`/`) — meklēšana pēc klienta numura (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; `/r/{public_token}/copy` rāda e-pasta atbildes tekstu un ļauj to nokopēt; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ jautājumi, kontakti un kopējamais rādījumu paraugs tiek ņemti no admin; rādījumu formā redzams tikai klienta numurs, bez vārda
-- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/inbox`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasta iestatījumi, FAQ, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu sarakstā un CSV ir kolonna **Avots** (`web` vai `epasts`); pārsniegts patēriņš ir sarkans, mazāks rādījums ir dzeltens; iesniegtos rādījumus var filtrēt ar **Visi**, **Pārsniegtie** un **Mazāks kā iepriekšējais**; poga **CSV** lejupielādē Excel failu ar tām pašām krāsām; rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
+- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/inbox`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasta iestatījumi, FAQ, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); iestatījumos var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu sarakstā un CSV ir kolonna **Avots** (`web` vai `epasts`); pārsniegts patēriņš ir sarkans, mazāks rādījums ir dzeltens; iesniegtos rādījumus var filtrēt ar **Visi**, **Pārsniegtie** un **Mazāks kā iepriekšējais**, un pie filtriem ir skaits; poga **CSV** lejupielādē Excel failu ar tām pašām krāsām; ielādes laikā rādās riņķis; rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
 - **Sistēmas nosaukums, logotips un publiskais domēns** — `app_settings.app_name`, logotips un `public_site_url` ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”). Publiskais domēns ir e-pasta pogas, klientu rādījumu saišu, cron adrešu un API endpoint pamats.
 - **SectionPage** layout helper for new screens
 
@@ -319,6 +319,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.57
+
+- **Rādījumi** — pie filtriem **Visi**, **Pārsniegtie** un **Mazāks kā iepriekšējais** ir skaits
+- **Ielāde** — e-pastu un rādījumu sarakstos ielādes laikā rādās riņķis, nevis tukšs stāvoklis
+- **Iestatījumi** — e-pasta konts, atgādinājumi un ievākšana paliek tikai sadaļā **Epasti**
 
 ### v1.0.56
 

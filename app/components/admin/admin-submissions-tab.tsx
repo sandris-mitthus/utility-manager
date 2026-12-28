@@ -54,6 +54,7 @@ import {
   type AdminSubmissionBoardView,
   type AdminSubmissionGroup,
   type AdminSubmissionGroupPage,
+  type AdminSubmissionHighlightCounts,
   type AdminSubmissionHighlightFilter,
 } from "@/app/lib/utility/submission-board";
 
@@ -67,6 +68,7 @@ type SubmissionBoardResponse = {
   message?: string;
   data?: {
     summary: AdminSubmissionBoardSummary;
+    highlightCounts: AdminSubmissionHighlightCounts;
     submitted: AdminSubmissionGroupPage;
     pending: AdminSubmissionGroupPage;
   };
@@ -78,7 +80,14 @@ type SubmissionGroupResponse = {
   data?: AdminSubmissionGroupPage & {
     group: AdminSubmissionGroup;
     summary: AdminSubmissionBoardSummary;
+    highlightCounts?: AdminSubmissionHighlightCounts;
   };
+};
+
+const EMPTY_HIGHLIGHT_COUNTS: AdminSubmissionHighlightCounts = {
+  all: 0,
+  high: 0,
+  lower: 0,
 };
 
 type GroupState = {
@@ -112,6 +121,9 @@ export function AdminSubmissionsTab({
   const [reportStatusLoaded, setReportStatusLoaded] = useState(false);
   const [summary, setSummary] = useState<AdminSubmissionBoardSummary | null>(
     initialBoard?.summary ?? null,
+  );
+  const [highlightCounts, setHighlightCounts] = useState<AdminSubmissionHighlightCounts>(
+    initialBoard?.highlightCounts ?? EMPTY_HIGHLIGHT_COUNTS,
   );
   const [summaryMonth, setSummaryMonth] = useState<string | null>(
     initialBoard && initialMonth ? initialMonth : null,
@@ -282,6 +294,9 @@ export function AdminSubmissionsTab({
         if (json.data.summary) {
           setSummary(json.data.summary);
         }
+        if (json.data.highlightCounts) {
+          setHighlightCounts(json.data.highlightCounts);
+        }
         appliedQueryRef.current[group] = search;
         if (group === "submitted") {
           appliedHighlightRef.current = highlight;
@@ -384,6 +399,7 @@ export function AdminSubmissionsTab({
           const message = json.message || "Neizdevās ielādēt rādījumus.";
           setBoardError(message);
           setSummary(null);
+          setHighlightCounts(EMPTY_HIGHLIGHT_COUNTS);
           setSummaryMonth(month);
           setSubmittedGroup(EMPTY_GROUP);
           setPendingGroup(EMPTY_GROUP);
@@ -393,6 +409,7 @@ export function AdminSubmissionsTab({
 
         setBoardError(null);
         setSummary(json.data.summary);
+        setHighlightCounts(json.data.highlightCounts);
         setSummaryMonth(month);
         setSubmittedGroup({
           rows: json.data.submitted.rows,
@@ -416,6 +433,7 @@ export function AdminSubmissionsTab({
         const message = "Neizdevās ielādēt rādījumus.";
         setBoardError(message);
         setSummary(null);
+        setHighlightCounts(EMPTY_HIGHLIGHT_COUNTS);
         setSummaryMonth(month);
         setSubmittedGroup(EMPTY_GROUP);
         setPendingGroup(EMPTY_GROUP);
@@ -615,7 +633,10 @@ export function AdminSubmissionsTab({
         </section>
       ) : !boardReady && summaryMonth !== selectedMonth ? (
         <section className={cardClassName}>
-          <p className="text-sm text-zinc-500">Ielādējam rādījumu sarakstus…</p>
+          <p className="flex items-center gap-2 text-sm text-zinc-500">
+            <IconSpinner className="size-4 shrink-0 animate-spin" />
+            Ielādējam rādījumu sarakstus…
+          </p>
         </section>
       ) : clientCount === 0 ? (
         <section className={cardClassName}>
@@ -696,6 +717,7 @@ export function AdminSubmissionsTab({
                     onClick={() => setHighlightFilter(value)}
                   >
                     {label}
+                    <span className="text-xs text-zinc-500">{highlightCounts[value]}</span>
                   </button>
                 ))}
               </div>
@@ -808,9 +830,14 @@ function SubmissionGroup({
         <p className="mt-3 text-sm text-zinc-500">{emptyText}</p>
       ) : (
         <>
-          <p className="mt-1 text-sm text-zinc-500">
+          <p className="mt-1 flex items-center gap-2 text-sm text-zinc-500">
             Rāda {rows.length} no {total}
-            {searching ? " · Meklē..." : ""}
+            {searching ? (
+              <>
+                <IconSpinner className="size-3.5 shrink-0 animate-spin" />
+                Ielādē...
+              </>
+            ) : null}
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className={tableClassName}>

@@ -103,7 +103,7 @@ export function AdminSettingsTab() {
           <p className="mt-1 text-sm text-zinc-500">
             Sistēmas nosaukums, publiskais domēns, rādījumu periods, tālruņi un kopējamais rādījumu
             teksts. Jautājumi ir sadaļā FAQ. WhatsApp ir savā sadaļā. E-pasta konts, atgādinājumi un
-            ievākšana ir šīs lapas apakšā.
+            ievākšana ir sadaļā Epasti.
           </p>
         </div>
 

@@ -146,6 +146,7 @@ export function AdminEmailTab({
   const [fetchState, setFetchState] = useState<EmailFetchState | null>(
     initialInbox?.fetchState ?? null,
   );
+  const [inboxLoadFinished, setInboxLoadFinished] = useState(Boolean(initialInbox) || !showInbox);
   const [pendingAction, setPendingAction] = useState<
     "load" | "fetch" | "import" | "import-one" | "reparse" | "delete" | "save" | null
   >(null);
@@ -216,36 +217,40 @@ export function AdminEmailTab({
   }, [reloadState]);
 
   useEffect(() => {
+    if (!showInbox) {
+      return;
+    }
+
     if (initialInbox || fetchState) {
       return;
     }
 
-    let ignore = false;
     void runPendingAction("load", setPendingAction, async () => {
-      const response = await fetch("/api/admin/email/inbox", {
-        headers: adminMutationHeaders(csrfToken),
-      });
-      const json = (await response.json()) as InboxResponse;
+      try {
+        const response = await fetch("/api/admin/email/inbox", {
+          headers: adminMutationHeaders(csrfToken),
+        });
+        const json = (await response.json()) as InboxResponse;
 
-      if (ignore) {
-        return;
-      }
+        if (!response.ok || !json.success || !json.data) {
+          setFeedback({
+            message: json.message || "Neizdevās ielādēt e-pasta datus.",
+            variant: "error",
+          });
+          return;
+        }
 
-      if (!response.ok || !json.success || !json.data) {
+        await applyInboxResponse(json);
+      } catch {
         setFeedback({
-          message: json.message || "Neizdevās ielādēt e-pasta datus.",
+          message: "Neizdevās ielādēt e-pasta datus.",
           variant: "error",
         });
-        return;
+      } finally {
+        setInboxLoadFinished(true);
       }
-
-      await applyInboxResponse(json);
     });
-
-    return () => {
-      ignore = true;
-    };
-  }, [applyInboxResponse, csrfToken, fetchState, initialInbox]);
+  }, [applyInboxResponse, csrfToken, fetchState, initialInbox, showInbox]);
 
   async function copyText(value: string, message: string) {
     try {
@@ -435,6 +440,7 @@ export function AdminEmailTab({
   }
 
   const isBusy = pendingAction !== null;
+  const inboxLoading = showInbox && !inboxLoadFinished && !fetchState;
 
   async function handleSaveEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -482,7 +488,9 @@ export function AdminEmailTab({
               onClick={() => setImportFilter("pending")}
             >
               Nav ielikti
-              <span className="text-xs text-zinc-500">{pendingCount}</span>
+              <span className="text-xs text-zinc-500">
+                {inboxLoading ? <IconSpinner className="size-3.5 shrink-0 animate-spin" /> : pendingCount}
+              </span>
             </button>
             <button
               type="button"
@@ -496,7 +504,9 @@ export function AdminEmailTab({
             >
               <IconCheck className="size-4" />
               Ielikti
-              <span className="text-xs text-zinc-500">{importedCount}</span>
+              <span className="text-xs text-zinc-500">
+                {inboxLoading ? <IconSpinner className="size-3.5 shrink-0 animate-spin" /> : importedCount}
+              </span>
             </button>
           </div>
         </div>
@@ -521,7 +531,12 @@ export function AdminEmailTab({
           />
         </div>
 
-        {rows.length === 0 ? (
+        {inboxLoading ? (
+          <p className="mt-3 flex items-center gap-2 text-sm text-zinc-500">
+            <IconSpinner className="size-4 shrink-0 animate-spin" />
+            Ielādējam e-pastus…
+          </p>
+        ) : rows.length === 0 ? (
           <p className="mt-3 text-sm text-zinc-500">
             Vēl nav ievākts neviens e-pasts. Nospiediet „Ievākt datus no e-pasta”.
           </p>

@@ -104,6 +104,7 @@ export async function GET(request: NextRequest) {
         data: {
           group,
           summary: board.summary,
+          highlightCounts: board.highlightCounts,
           ...page,
         },
       });
@@ -113,6 +114,7 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         summary: board.summary,
+        highlightCounts: board.highlightCounts,
         submitted: board.submitted,
         pending: board.pending,
       },

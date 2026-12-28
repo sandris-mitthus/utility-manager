@@ -52,6 +52,12 @@ export type AdminSubmissionBoardSummary = {
   submittedMeterCount: number;
 };
 
+export type AdminSubmissionHighlightCounts = {
+  all: number;
+  high: number;
+  lower: number;
+};
+
 export type AdminSubmissionGroupPage = {
   rows: AdminSubmissionBoardRow[];
   total: number;
@@ -67,6 +73,7 @@ export type AdminSubmissionBoard = {
 
 export type AdminSubmissionBoardView = {
   summary: AdminSubmissionBoardSummary;
+  highlightCounts: AdminSubmissionHighlightCounts;
   submitted: AdminSubmissionGroupPage;
   pending: AdminSubmissionGroupPage;
 };
@@ -271,6 +278,29 @@ export function submissionRowHasHighConsumption(
 
 export function submissionRowHasLowerReading(row: AdminSubmissionBoardRow): boolean {
   return row.meters.some((meter) => meterReadingIsLower(row, meter));
+}
+
+export function countAdminSubmissionHighlights(
+  rows: AdminSubmissionBoardRow[],
+  consumptionAlertM3: number,
+): AdminSubmissionHighlightCounts {
+  let high = 0;
+  let lower = 0;
+
+  for (const row of rows) {
+    if (submissionRowHasHighConsumption(row, consumptionAlertM3)) {
+      high += 1;
+    }
+    if (submissionRowHasLowerReading(row)) {
+      lower += 1;
+    }
+  }
+
+  return {
+    all: rows.length,
+    high,
+    lower,
+  };
 }
 
 export function submissionRowMatchesHighlight(
