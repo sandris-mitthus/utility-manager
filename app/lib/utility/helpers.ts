@@ -275,7 +275,7 @@ export function calculateConsumption(
   previousReading: number,
   currentReading: number | null,
 ): number | null {
-  if (currentReading === null || currentReading < previousReading) {
+  if (currentReading === null) {
     return null;
   }
 

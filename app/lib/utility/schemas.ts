@@ -137,6 +137,11 @@ export const publicSubmissionSchema = z.object({
   readings: z.record(z.string().uuid(), z.number().min(0)),
 });
 
+export const adminReadingCorrectionSchema = z.object({
+  clientId: z.string().uuid(),
+  readings: z.record(z.string().uuid(), z.number().min(0)),
+});
+
 export const deleteIdQuerySchema = z.object({
   id: z.string().uuid(),
 });

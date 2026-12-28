@@ -4,16 +4,19 @@ import { MeterReadingForm } from "@/app/components/meter-reading-form";
 import { ActionButton } from "@/app/components/ui/action-button";
 import { cardClassName } from "@/app/components/ui/form-styles";
 import { IconArrowLeft } from "@/app/components/ui/icons";
+import type { AdminReadingEdit } from "@/app/lib/auth/admin-reading-edit";
 import type { PublicLookupResult } from "@/app/lib/utility/types";
 
 type ClientDirectReadingPanelProps = {
   initialLookup: PublicLookupResult | null;
   initialError: string | null;
+  adminEdit?: AdminReadingEdit | null;
 };
 
 export function ClientDirectReadingPanel({
   initialLookup,
   initialError,
+  adminEdit = null,
 }: ClientDirectReadingPanelProps) {
   if (initialError || !initialLookup) {
     return (
@@ -45,6 +48,7 @@ export function ClientDirectReadingPanel({
         submissionToken={initialLookup.submissionToken}
         submittedReadings={initialLookup.submittedReadings}
         submittedPreviousReadings={initialLookup.submittedPreviousReadings}
+        adminEdit={adminEdit}
         onBack={() => {
           window.location.href = "/";
         }}

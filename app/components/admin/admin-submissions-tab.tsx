@@ -23,10 +23,12 @@ import {
   IconCheck,
   IconDownload,
   IconHash,
+  IconLink,
   IconSend,
   IconSpinner,
   IconUsers,
 } from "@/app/components/ui/icons";
+import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import {
@@ -36,6 +38,7 @@ import {
 } from "@/app/lib/utility/helpers";
 import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
+import { buildClientReadingUrl } from "@/app/lib/utility/client-reading-url";
 import { downloadReadingsFile } from "@/app/lib/utility/readings-csv";
 import {
   readingSourceLabel,
@@ -57,6 +60,8 @@ import {
   type AdminSubmissionGroupPage,
   type AdminSubmissionHighlightCounts,
   type AdminSubmissionHighlightFilter,
+  type AdminSubmissionPendingCounts,
+  type AdminSubmissionPendingFilter,
 } from "@/app/lib/utility/submission-board";
 
 type FeedbackState = {
@@ -70,6 +75,7 @@ type SubmissionBoardResponse = {
   data?: {
     summary: AdminSubmissionBoardSummary;
     highlightCounts: AdminSubmissionHighlightCounts;
+    pendingCounts: AdminSubmissionPendingCounts;
     submitted: AdminSubmissionGroupPage;
     pending: AdminSubmissionGroupPage;
   };
@@ -82,6 +88,7 @@ type SubmissionGroupResponse = {
     group: AdminSubmissionGroup;
     summary: AdminSubmissionBoardSummary;
     highlightCounts?: AdminSubmissionHighlightCounts;
+    pendingCounts?: AdminSubmissionPendingCounts;
   };
 };
 
@@ -89,6 +96,12 @@ const EMPTY_HIGHLIGHT_COUNTS: AdminSubmissionHighlightCounts = {
   all: 0,
   high: 0,
   lower: 0,
+};
+
+const EMPTY_PENDING_COUNTS: AdminSubmissionPendingCounts = {
+  all: 0,
+  missing: 0,
+  partial: 0,
 };
 
 type GroupState = {
@@ -125,6 +138,9 @@ export function AdminSubmissionsTab({
   const [highlightCounts, setHighlightCounts] = useState<AdminSubmissionHighlightCounts>(
     initialBoard?.highlightCounts ?? EMPTY_HIGHLIGHT_COUNTS,
   );
+  const [pendingCounts, setPendingCounts] = useState<AdminSubmissionPendingCounts>(
+    initialBoard?.pendingCounts ?? EMPTY_PENDING_COUNTS,
+  );
   const [summaryMonth, setSummaryMonth] = useState<string | null>(
     initialBoard && initialMonth ? initialMonth : null,
   );
@@ -149,6 +165,7 @@ export function AdminSubmissionsTab({
   const [boardError, setBoardError] = useState<string | null>(null);
   const [listFilter, setListFilter] = useState<AdminSubmissionGroup>("submitted");
   const [highlightFilter, setHighlightFilter] = useState<AdminSubmissionHighlightFilter>("all");
+  const [pendingFilter, setPendingFilter] = useState<AdminSubmissionPendingFilter>("all");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -158,6 +175,8 @@ export function AdminSubmissionsTab({
   const appliedQueryRef = useRef({ submitted: "", pending: "" });
   const appliedHighlightRef = useRef<AdminSubmissionHighlightFilter>("all");
   const highlightFilterRef = useRef<AdminSubmissionHighlightFilter>("all");
+  const appliedPendingRef = useRef<AdminSubmissionPendingFilter>("all");
+  const pendingFilterRef = useRef<AdminSubmissionPendingFilter>("all");
   const debouncedQueryRef = useRef("");
   const useServerBoard = Boolean(initialBoard && initialMonth);
   const isBusy = pendingAction !== null;
@@ -197,6 +216,9 @@ export function AdminSubmissionsTab({
         }
         if (group === "submitted" && highlightFilter !== "all") {
           params.set("highlight", highlightFilter);
+        }
+        if (group === "pending" && pendingFilter !== "all") {
+          params.set("pending", pendingFilter);
         }
         const response = await fetch(`/api/admin/submissions?${params.toString()}`);
         const json = (await response.json()) as SubmissionGroupResponse;
@@ -238,7 +260,7 @@ export function AdminSubmissionsTab({
         }
       }
     },
-    [highlightFilter, pendingGroup, selectedMonth, submittedGroup],
+    [highlightFilter, pendingFilter, pendingGroup, selectedMonth, submittedGroup],
   );
 
   const reloadGroup = useCallback(
@@ -246,6 +268,7 @@ export function AdminSubmissionsTab({
       group: AdminSubmissionGroup,
       search: string,
       highlight: AdminSubmissionHighlightFilter = "all",
+      pending: AdminSubmissionPendingFilter = "all",
     ) => {
       const requestId = searchRequestIdRef.current + 1;
       searchRequestIdRef.current = requestId;
@@ -266,6 +289,9 @@ export function AdminSubmissionsTab({
         }
         if (group === "submitted" && highlight !== "all") {
           params.set("highlight", highlight);
+        }
+        if (group === "pending" && pending !== "all") {
+          params.set("pending", pending);
         }
 
         const response = await fetch(`/api/admin/submissions?${params.toString()}`);
@@ -294,9 +320,15 @@ export function AdminSubmissionsTab({
         if (json.data.highlightCounts) {
           setHighlightCounts(json.data.highlightCounts);
         }
+        if (json.data.pendingCounts) {
+          setPendingCounts(json.data.pendingCounts);
+        }
         appliedQueryRef.current[group] = search;
         if (group === "submitted") {
           appliedHighlightRef.current = highlight;
+        }
+        if (group === "pending") {
+          appliedPendingRef.current = pending;
         }
         loadingMoreRef.current[group] = false;
       } catch {
@@ -333,6 +365,10 @@ export function AdminSubmissionsTab({
   }, [highlightFilter]);
 
   useEffect(() => {
+    pendingFilterRef.current = pendingFilter;
+  }, [pendingFilter]);
+
+  useEffect(() => {
     const handle = window.setTimeout(() => {
       const nextQuery = query.trim();
       debouncedQueryRef.current = nextQuery;
@@ -347,18 +383,20 @@ export function AdminSubmissionsTab({
     }
 
     const highlight = listFilter === "submitted" ? highlightFilter : "all";
+    const pending = listFilter === "pending" ? pendingFilter : "all";
     if (
       appliedQueryRef.current[listFilter] === debouncedQuery &&
-      (listFilter !== "submitted" || appliedHighlightRef.current === highlight)
+      (listFilter !== "submitted" || appliedHighlightRef.current === highlight) &&
+      (listFilter !== "pending" || appliedPendingRef.current === pending)
     ) {
       return;
     }
 
     const handle = window.setTimeout(() => {
-      void reloadGroup(listFilter, debouncedQuery, highlight);
+      void reloadGroup(listFilter, debouncedQuery, highlight, pending);
     }, 0);
     return () => window.clearTimeout(handle);
-  }, [boardReady, debouncedQuery, highlightFilter, listFilter, reloadGroup]);
+  }, [boardReady, debouncedQuery, highlightFilter, listFilter, pendingFilter, reloadGroup]);
 
   useEffect(() => {
     if (useServerBoard && selectedMonth === initialMonth) {
@@ -369,6 +407,7 @@ export function AdminSubmissionsTab({
     const month = selectedMonth;
     const search = debouncedQueryRef.current;
     const highlight = highlightFilterRef.current;
+    const pending = pendingFilterRef.current;
     searchRequestIdRef.current += 1;
     searchingRef.current = false;
     const params = new URLSearchParams({
@@ -380,6 +419,9 @@ export function AdminSubmissionsTab({
     }
     if (highlight !== "all") {
       params.set("highlight", highlight);
+    }
+    if (pending !== "all") {
+      params.set("pending", pending);
     }
 
     void fetch(`/api/admin/submissions?${params.toString()}`)
@@ -397,6 +439,7 @@ export function AdminSubmissionsTab({
           setBoardError(message);
           setSummary(null);
           setHighlightCounts(EMPTY_HIGHLIGHT_COUNTS);
+          setPendingCounts(EMPTY_PENDING_COUNTS);
           setSummaryMonth(month);
           setSubmittedGroup(EMPTY_GROUP);
           setPendingGroup(EMPTY_GROUP);
@@ -407,6 +450,7 @@ export function AdminSubmissionsTab({
         setBoardError(null);
         setSummary(json.data.summary);
         setHighlightCounts(json.data.highlightCounts);
+        setPendingCounts(json.data.pendingCounts);
         setSummaryMonth(month);
         setSubmittedGroup({
           rows: json.data.submitted.rows,
@@ -421,6 +465,7 @@ export function AdminSubmissionsTab({
         loadingMoreRef.current = { submitted: false, pending: false };
         appliedQueryRef.current = { submitted: search, pending: search };
         appliedHighlightRef.current = highlight;
+        appliedPendingRef.current = pending;
         setSearching(false);
       })
       .catch(() => {
@@ -431,6 +476,7 @@ export function AdminSubmissionsTab({
         setBoardError(message);
         setSummary(null);
         setHighlightCounts(EMPTY_HIGHLIGHT_COUNTS);
+        setPendingCounts(EMPTY_PENDING_COUNTS);
         setSummaryMonth(month);
         setSubmittedGroup(EMPTY_GROUP);
         setPendingGroup(EMPTY_GROUP);
@@ -693,7 +739,36 @@ export function AdminSubmissionsTab({
                   </button>
                 ))}
               </div>
-            ) : null}
+            ) : (
+              <div
+                className="inline-flex rounded-full bg-zinc-100 p-1"
+                role="group"
+                aria-label="Neiesniegto rādījumu filtrs"
+              >
+                {(
+                  [
+                    ["all", "Visi"],
+                    ["missing", "Nav iesnieguši"],
+                    ["partial", "Daļēji iesnieguši"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={pendingFilter === value}
+                    className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                      pendingFilter === value
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                    onClick={() => setPendingFilter(value)}
+                  >
+                    {label}
+                    <span className="text-xs text-zinc-500">{pendingCounts[value]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {listFilter === "submitted" ? (
@@ -717,21 +792,31 @@ export function AdminSubmissionsTab({
               loadingMore={submittedGroup.loadingMore}
               searching={searching}
               consumptionLimits={state.settings}
+              publicSiteUrl={state.publicSiteUrl}
               onLoadMore={loadMoreSubmitted}
             />
           ) : (
             <SubmissionGroup
               title="Nav iesnieguši"
               emptyText={
-                debouncedQuery
-                  ? "Nav neiesniegušo klientu, kas atbilst meklēšanai."
-                  : "Visi klienti ir iesnieguši rādījumus."
+                pendingFilter === "partial"
+                  ? debouncedQuery
+                    ? "Nav daļēji iesniegušu klientu, kas atbilst meklēšanai."
+                    : "Nav daļēji iesniegušu klientu."
+                  : pendingFilter === "missing"
+                    ? debouncedQuery
+                      ? "Nav klientu bez iesnieguma, kas atbilst meklēšanai."
+                      : "Nav klientu, kas nav iesnieguši rādījumus."
+                    : debouncedQuery
+                      ? "Nav neiesniegušo klientu, kas atbilst meklēšanai."
+                      : "Visi klienti ir iesnieguši rādījumus."
               }
               rows={pendingGroup.rows}
               total={pendingGroup.total}
               loadingMore={pendingGroup.loadingMore}
               searching={searching}
               consumptionLimits={state.settings}
+              publicSiteUrl={state.publicSiteUrl}
               onLoadMore={loadMorePending}
             />
           )}
@@ -755,6 +840,14 @@ function meterSubmissionDelta(
   return submittedReading - previousReading;
 }
 
+function openClientReadingForm(publicToken: string, publicSiteUrl: string) {
+  if (!publicToken) {
+    return;
+  }
+
+  window.open(buildClientReadingUrl(publicToken, publicSiteUrl), "_blank", "noopener,noreferrer");
+}
+
 function SubmissionGroup({
   title,
   emptyText,
@@ -763,6 +856,7 @@ function SubmissionGroup({
   loadingMore,
   searching,
   consumptionLimits,
+  publicSiteUrl,
   onLoadMore,
 }: {
   title: string;
@@ -772,6 +866,7 @@ function SubmissionGroup({
   loadingMore: boolean;
   searching: boolean;
   consumptionLimits: ConsumptionLimits;
+  publicSiteUrl: string;
   onLoadMore: () => void;
 }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -820,6 +915,7 @@ function SubmissionGroup({
                   <th className="px-3 py-2 font-medium">Statuss</th>
                   <th className="px-3 py-2 font-medium">Avots</th>
                   <th className="px-3 py-2 font-medium">Skaitītāji</th>
+                  <th className="px-3 py-2 font-medium">Darbības</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -925,6 +1021,15 @@ function SubmissionGroup({
                           );
                         })}
                       </ul>
+                    </td>
+                    <td className="px-3 py-3">
+                      <TooltipIconButton
+                        tooltip="Atvērt klienta rādījumu formu"
+                        icon={<IconLink />}
+                        variant="secondary"
+                        disabled={!row.client.publicToken}
+                        onClick={() => openClientReadingForm(row.client.publicToken, publicSiteUrl)}
+                      />
                     </td>
                   </tr>
                 ))}

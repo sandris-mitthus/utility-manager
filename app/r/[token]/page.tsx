@@ -1,6 +1,7 @@
 import { ClientDirectReadingPanel } from "@/app/components/client-direct-reading-panel";
 import { PublicDataProvider } from "@/app/components/public-data-provider";
 import { PublicStatusNotice } from "@/app/components/public-status-notice";
+import { loadAdminReadingEdit } from "@/app/lib/auth/admin-reading-edit";
 import { lookupPublicClientByTokenInDb } from "@/app/lib/utility/repository";
 import { loadCachedPublicContactSettings } from "@/app/lib/utility/public-settings-cache";
 import { readableSupabaseError } from "@/app/lib/supabase/fetch";
@@ -19,9 +20,16 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
     );
   }
 
-  const [settingsResult, lookupResult] = await Promise.allSettled([
-    loadCachedPublicContactSettings(),
-    lookupPublicClientByTokenInDb(token),
+  const [settingsResult, lookupResult, adminEdit] = await Promise.all([
+    loadCachedPublicContactSettings().then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason: unknown) => ({ status: "rejected" as const, reason }),
+    ),
+    lookupPublicClientByTokenInDb(token).then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason: unknown) => ({ status: "rejected" as const, reason }),
+    ),
+    loadAdminReadingEdit(),
   ]);
 
   if (settingsResult.status === "rejected") {
@@ -48,7 +56,11 @@ export default async function ClientReadingPage({ params }: ClientReadingPagePro
   return (
     <PublicDataProvider initialSettings={{ settings }}>
       <main className="page">
-        <ClientDirectReadingPanel initialLookup={lookup} initialError={lookupError} />
+        <ClientDirectReadingPanel
+          initialLookup={lookup}
+          initialError={lookupError}
+          adminEdit={adminEdit}
+        />
       </main>
     </PublicDataProvider>
   );

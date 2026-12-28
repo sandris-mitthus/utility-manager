@@ -35,7 +35,11 @@ export async function updateSession(request: NextRequest) {
   const storageKey = getSupabaseStorageKey(env.url);
   let supabaseResponse = NextResponse.next({ request });
   const { pathname } = request.nextUrl;
-  const needsSession = pathname.startsWith("/admin") || pathname.startsWith("/api/admin");
+  const needsSession =
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/r/") ||
+    pathname === "/";
 
   if (!needsSession) {
     purgeForeignSupabaseCookies(request, supabaseResponse, storageKey);

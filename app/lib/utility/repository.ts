@@ -47,12 +47,15 @@ import {
 import {
   buildAdminSubmissionBoard,
   countAdminSubmissionHighlights,
+  countAdminSubmissionPending,
+  filterAdminSubmissionPendingRows,
   filterAdminSubmissionRows,
   sliceAdminSubmissionGroup,
   type AdminSubmissionBoard,
   type AdminSubmissionBoardView,
   type AdminSubmissionGroup,
   type AdminSubmissionHighlightFilter,
+  type AdminSubmissionPendingFilter,
 } from "@/app/lib/utility/submission-board";
 import {
   getReadingWindowStatus,
@@ -1536,12 +1539,17 @@ async function loadTargetedAdminSubmissionBoardView(
     submissions,
     submittedClientMeters,
   );
+  const fullySubmittedIdSet = new Set(fullySubmittedIds);
+  const partialClientCount = submittedClientIds.filter(
+    (clientId) => !fullySubmittedIdSet.has(clientId),
+  ).length;
+  const pendingClientCount = Math.max(0, clientCount - fullySubmittedIds.length);
 
   return {
     summary: {
       clientCount,
       submittedClientCount: fullySubmittedIds.length,
-      pendingClientCount: Math.max(0, clientCount - fullySubmittedIds.length),
+      pendingClientCount,
       meterCount,
       submittedMeterCount,
     },
@@ -1549,6 +1557,11 @@ async function loadTargetedAdminSubmissionBoardView(
       submittedCountBoard.submittedRows,
       settings,
     ),
+    pendingCounts: {
+      all: pendingClientCount,
+      partial: partialClientCount,
+      missing: Math.max(0, pendingClientCount - partialClientCount),
+    },
     submitted: {
       rows: submittedBoard.submittedRows,
       total: submittedPage.total,
@@ -1571,11 +1584,13 @@ export async function loadAdminSubmissionBoardView(options: {
   limit: number;
   query?: string;
   highlight?: AdminSubmissionHighlightFilter;
+  pendingFilter?: AdminSubmissionPendingFilter;
 }): Promise<AdminSubmissionBoardView> {
   requireDb();
 
   const query = options.query?.trim() ?? "";
   const highlight = options.highlight ?? "all";
+  const pendingFilter = options.pendingFilter ?? "all";
   const submittedOffset = options.group === "pending" ? 0 : options.offset;
   const pendingOffset = options.group === "submitted" ? 0 : options.offset;
   const submittedLimit = options.group === "pending" ? 1 : options.limit;
@@ -1587,6 +1602,7 @@ export async function loadAdminSubmissionBoardView(options: {
     options.limit,
     query,
     highlight,
+    pendingFilter,
   ].join(":");
 
   const existing = submissionBoardViewInflight.get(inflightKey);
@@ -1595,7 +1611,7 @@ export async function loadAdminSubmissionBoardView(options: {
   }
 
   const promise = (async () => {
-    if (!query && highlight === "all") {
+    if (!query && highlight === "all" && pendingFilter === "all") {
       const targeted = await loadTargetedAdminSubmissionBoardView(
         options.month,
         submittedOffset,
@@ -1618,10 +1634,16 @@ export async function loadAdminSubmissionBoardView(options: {
       highlight,
       limits,
     );
-    const pendingRows = filterAdminSubmissionRows(board.pendingRows, query);
+    const queriedPendingRows = filterAdminSubmissionPendingRows(board.pendingRows, query);
+    const pendingRows = filterAdminSubmissionPendingRows(
+      queriedPendingRows,
+      "",
+      pendingFilter,
+    );
     return {
       summary: board.summary,
       highlightCounts: countAdminSubmissionHighlights(queriedSubmittedRows, limits),
+      pendingCounts: countAdminSubmissionPending(queriedPendingRows),
       submitted: sliceAdminSubmissionGroup(submittedRows, submittedOffset, submittedLimit),
       pending: sliceAdminSubmissionGroup(pendingRows, pendingOffset, pendingLimit),
     };
@@ -2408,6 +2430,154 @@ export async function submitReadingsInDb(
     }
     throw error;
   }
+}
+
+export async function correctAdminReadingsInDb(
+  clientId: string,
+  readings: Record<string, number>,
+): Promise<{ month: string; changedMeterIds: string[] }> {
+  requireDb();
+  const supabase = createAdminClient();
+  const month = getCurrentMonthKey();
+
+  const [clientResult, meterRows, submissionResult] = await Promise.all([
+    supabase.from("clients").select("id").eq("id", clientId).maybeSingle(),
+    queryMeterRows(supabase, async (columns) =>
+      supabase.from("meters").select(columns).eq("client_id", clientId),
+    ),
+    supabase
+      .from("readings_submissions")
+      .select("id, readings, submitted_at, sources")
+      .eq("client_id", clientId)
+      .eq("month", month)
+      .maybeSingle(),
+  ]);
+
+  if (clientResult.error) {
+    throw new Error(clientResult.error.message);
+  }
+  if (!clientResult.data) {
+    throw new Error("Klients nav atrasts.");
+  }
+  if (submissionResult.error) {
+    throw new Error(submissionResult.error.message);
+  }
+
+  const meters = meterRows.map(mapMeter);
+  if (meters.length === 0) {
+    throw new Error("Klientam nav piesaistītu skaitītāju.");
+  }
+
+  const meterById = new Map(meters.map((meter) => [meter.id, meter]));
+  const existing = submissionResult.data;
+  const stored = existing
+    ? readStoredSubmissionValues(existing.readings as SubmissionRow["readings"])
+    : { values: {}, previous: {} };
+  const changedReadings: Record<string, number> = {};
+  const nextValues = { ...stored.values };
+  const nextPrevious = { ...stored.previous };
+  const newMeterIds: string[] = [];
+
+  for (const [meterId, current] of Object.entries(readings)) {
+    const meter = meterById.get(meterId);
+    if (!meter) {
+      throw new Error("Norādīts skaitītājs, kas nepieder klientam.");
+    }
+
+    const alreadySubmitted = coerceReading(stored.values[meterId]);
+    const previous =
+      alreadySubmitted !== undefined
+        ? (coerceReading(stored.previous[meterId]) ?? meter.baselineReading)
+        : meter.previousReading;
+    const rounded = roundReading(resolveImpliedThousandthsReading(current, previous));
+    if (alreadySubmitted !== undefined && alreadySubmitted === rounded) {
+      continue;
+    }
+
+    changedReadings[meterId] = rounded;
+    nextValues[meterId] = rounded;
+    if (nextPrevious[meterId] === undefined) {
+      nextPrevious[meterId] = previous;
+    }
+    if (alreadySubmitted === undefined) {
+      newMeterIds.push(meterId);
+    }
+  }
+
+  if (Object.keys(changedReadings).length === 0) {
+    throw new Error("Nav izmaiņu, ko saglabāt.");
+  }
+
+  const nextSources = sourcesForReadings(
+    Object.fromEntries(newMeterIds.map((meterId) => [meterId, changedReadings[meterId]])),
+    "web",
+    parseReadingSources(existing?.sources),
+  );
+  const readingsPayload = { values: nextValues, previous: nextPrevious };
+
+  if (existing) {
+    const { error: updateError } = await supabase
+      .from("readings_submissions")
+      .update({
+        readings: readingsPayload,
+        sources: nextSources,
+        submitted_at: newMeterIds.length > 0 ? new Date().toISOString() : existing.submitted_at,
+      })
+      .eq("id", existing.id);
+
+    if (updateError) {
+      throw new Error(updateError.message);
+    }
+  } else {
+    const { error: insertError } = await supabase.from("readings_submissions").insert({
+      client_id: clientId,
+      month,
+      submitted_at: new Date().toISOString(),
+      readings: readingsPayload,
+      sources: sourcesForReadings(changedReadings, "web"),
+    });
+
+    if (insertError) {
+      throw new Error(insertError.message);
+    }
+  }
+
+  const rollbackPrevious: Record<string, number> = {};
+  for (const meterId of Object.keys(changedReadings)) {
+    const previousValue = coerceReading(stored.values[meterId]);
+    rollbackPrevious[meterId] =
+      previousValue ?? meterById.get(meterId)?.previousReading ?? changedReadings[meterId];
+  }
+
+  try {
+    await updateMeterPreviousReadings(supabase, clientId, changedReadings);
+    invalidateAdminSubmissionBoardCache(month);
+  } catch (error) {
+    invalidateAdminSubmissionBoardCache(month);
+    try {
+      if (existing) {
+        const { error: restoreError } = await supabase
+          .from("readings_submissions")
+          .update({
+            readings: existing.readings,
+            sources: existing.sources ?? {},
+            submitted_at: existing.submitted_at,
+          })
+          .eq("id", existing.id);
+        if (restoreError) {
+          throw new Error(restoreError.message);
+        }
+        await restoreMeterPreviousReadings(supabase, clientId, rollbackPrevious);
+      } else {
+        await rollbackSubmittedReadings(supabase, clientId, month, rollbackPrevious);
+      }
+    } catch (rollbackError) {
+      console.error("Failed to roll back admin reading correction:", rollbackError);
+    }
+    throw error;
+  }
+
+  return { month, changedMeterIds: Object.keys(changedReadings) };
 }
 
 export async function upsertEmailReadingsInDb(

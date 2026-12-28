@@ -8,8 +8,9 @@ import {
   cardClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
-import { IconArrowLeft, IconChat, IconChevronDown, IconGauge, IconSend } from "@/app/components/ui/icons";
+import { IconArrowLeft, IconChat, IconChevronDown, IconGauge, IconSave, IconSend } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
+import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import {
   calculateConsumption,
@@ -42,6 +43,7 @@ type MeterReadingFormProps = {
   submissionToken: string;
   submittedReadings: Record<string, number>;
   submittedPreviousReadings: Record<string, number>;
+  adminEdit?: { csrfToken: string } | null;
   onBack: () => void;
   onSubmissionComplete: () => void;
 };
@@ -103,7 +105,11 @@ const MeterReadingCard = memo(function MeterReadingCard({
 
         <p className="mt-2 text-right text-sm text-zinc-600">
           Šī mēneša patēriņš:{" "}
-          <span className="font-semibold text-zinc-900">
+          <span
+            className={`font-semibold ${
+              consumption !== null && consumption < 0 ? "text-red-700" : "text-zinc-900"
+            }`}
+          >
             {consumption !== null ? `${formatReading(consumption)} ${READING_UNIT}` : `— ${READING_UNIT}`}
           </span>
         </p>
@@ -199,7 +205,13 @@ function AddressReadingBlock({
                 <span className="min-w-0 text-zinc-700">
                   {METER_TYPE_LABELS[row.meter.type]} · {row.meter.number}
                 </span>
-                <span className="shrink-0 font-medium text-zinc-900">
+                <span
+                  className={`shrink-0 font-medium ${
+                    row.consumption !== null && row.consumption < 0
+                      ? "text-red-700"
+                      : "text-zinc-900"
+                  }`}
+                >
                   {row.consumption !== null
                     ? `${formatReading(row.consumption)} ${READING_UNIT}`
                     : `— ${READING_UNIT}`}
@@ -217,22 +229,39 @@ function readingInputValue(value: number): string {
   return String(roundReading(value));
 }
 
+function previousReadingForMeter(
+  meter: UtilityMeter,
+  submittedReadings: Record<string, number>,
+  submittedPreviousReadings: Record<string, number>,
+): number {
+  if (submittedReadings[meter.id] !== undefined) {
+    return submittedPreviousReadings[meter.id] ?? meter.baselineReading;
+  }
+
+  return meter.previousReading;
+}
+
 export function MeterReadingForm({
   client,
   meters,
   submissionToken,
   submittedReadings,
   submittedPreviousReadings,
+  adminEdit = null,
   onBack,
   onSubmissionComplete,
 }: MeterReadingFormProps) {
   const { submitReadings, sendReadingsToWhatsapp, settings } = usePublicData();
+  const canEditSubmitted = Boolean(adminEdit);
   const readingWindow = getReadingWindowStatus(settings.readingWindowDays);
   const showWhatsappSend =
-    settings.whatsappMode !== "off" && settings.whatsappNumber.trim().length > 0;
+    !canEditSubmitted &&
+    settings.whatsappMode !== "off" &&
+    settings.whatsappNumber.trim().length > 0;
   const allSubmitted =
     meters.length > 0 && meters.every((meter) => submittedReadings[meter.id] !== undefined);
-  const hasLockedReading = meters.some((meter) => submittedReadings[meter.id] !== undefined);
+  const hasLockedReading =
+    !canEditSubmitted && meters.some((meter) => submittedReadings[meter.id] !== undefined);
   const meterGroups = useMemo(
     () => groupMetersForReadingForm(meters, client.address),
     [client.address, meters],
@@ -259,17 +288,22 @@ export function MeterReadingForm({
     for (const meter of meters) {
       const parsed = parseReadingInput(values[meter.id] ?? "");
       result[meter.id] =
-        parsed === null ? null : resolveImpliedThousandthsReading(parsed, meter.previousReading);
+        parsed === null
+          ? null
+          : resolveImpliedThousandthsReading(
+              parsed,
+              previousReadingForMeter(meter, submittedReadings, submittedPreviousReadings),
+            );
     }
     return result;
-  }, [meters, values]);
+  }, [meters, submittedPreviousReadings, submittedReadings, values]);
 
   const [pendingAction, setPendingAction] = useState<"submit" | "whatsapp" | null>(null);
   const isBusy = pendingAction !== null;
 
   const handleValueChange = useCallback(
     (meterId: string, nextValue: string) => {
-      if (submittedReadings[meterId] !== undefined) {
+      if (!canEditSubmitted && submittedReadings[meterId] !== undefined) {
         return;
       }
 
@@ -280,7 +314,7 @@ export function MeterReadingForm({
       setWhatsappSent(false);
       setError(null);
     },
-    [setError, submittedReadings],
+    [canEditSubmitted, setError, submittedReadings],
   );
 
   /** Atgriež jauniesniedzamos rādījumus vai null, uzstādot kļūdas tekstu. Jau iesniegtos izlaiž. */
@@ -289,13 +323,20 @@ export function MeterReadingForm({
     let pendingCount = 0;
 
     for (const meter of meters) {
-      if (submittedReadings[meter.id] !== undefined) {
+      const alreadySubmitted = submittedReadings[meter.id] !== undefined;
+      if (alreadySubmitted && !canEditSubmitted) {
         continue;
       }
 
-      pendingCount += 1;
+      if (!alreadySubmitted) {
+        pendingCount += 1;
+      }
       const raw = (values[meter.id] ?? "").trim();
       if (!raw) {
+        if (alreadySubmitted && canEditSubmitted) {
+          setError(`Ievadiet derīgu rādījumu skaitītājam ${meter.number}.`);
+          return null;
+        }
         continue;
       }
 
@@ -304,9 +345,14 @@ export function MeterReadingForm({
         setError(`Ievadiet derīgu rādījumu skaitītājam ${meter.number}.`);
         return null;
       }
-      if (parsed < meter.previousReading) {
+      const previousReading = previousReadingForMeter(
+        meter,
+        submittedReadings,
+        submittedPreviousReadings,
+      );
+      if (!canEditSubmitted && parsed < previousReading) {
         setError(
-          `Skaitītājam ${meter.number} rādījums nevar būt mazāks par iepriekšējo periodu (${formatReading(meter.previousReading)}).`,
+          `Skaitītājam ${meter.number} rādījums nevar būt mazāks par iepriekšējo periodu (${formatReading(previousReading)}).`,
         );
         return null;
       }
@@ -332,6 +378,22 @@ export function MeterReadingForm({
 
       const readings = collectReadings();
       if (!readings) {
+        return;
+      }
+
+      if (adminEdit) {
+        const response = await fetch("/api/admin/readings", {
+          method: "POST",
+          headers: adminMutationHeaders(adminEdit.csrfToken),
+          body: JSON.stringify({ clientId: client.id, readings }),
+        });
+        const json = (await response.json()) as { success?: boolean; message?: string };
+        if (!response.ok || !json.success) {
+          setError(json.message || "Neizdevās saglabāt rādījumus.");
+          return;
+        }
+
+        window.location.reload();
         return;
       }
 
@@ -396,7 +458,7 @@ export function MeterReadingForm({
   }
 
   useEffect(() => {
-    if (!success && !allSubmitted) {
+    if (canEditSubmitted || (!success && !allSubmitted)) {
       return;
     }
 
@@ -409,9 +471,9 @@ export function MeterReadingForm({
       window.clearInterval(intervalId);
       window.clearTimeout(timeoutId);
     };
-  }, [allSubmitted, onSubmissionComplete, success]);
+  }, [allSubmitted, canEditSubmitted, onSubmissionComplete, success]);
 
-  if (allSubmitted) {
+  if (allSubmitted && !canEditSubmitted) {
     return (
       <div className={`${cardClassName} text-center`}>
         <h2 className="text-lg font-semibold text-zinc-900">Rādījumi jau iesniegti</h2>
@@ -436,7 +498,7 @@ export function MeterReadingForm({
     );
   }
 
-  if (!readingWindow.open) {
+  if (!readingWindow.open && !canEditSubmitted) {
     return (
       <div className={cardClassName}>
         <h2 className="text-lg font-semibold text-zinc-900">Rādījumus vēl nevar nodot</h2>
@@ -522,9 +584,11 @@ export function MeterReadingForm({
         <div>
           <h2 className="text-lg font-semibold text-zinc-900">Skaitītāju rādījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            {hasLockedReading
-              ? "Jau iesniegtos rādījumus nevar labot. Ievadiet atlikušos — tukšos varēsiet nodot vēlāk."
-              : "Ievadiet pašreizējos rādījumus. Tukšos skaitītājus varēsiet nodot vēlāk."}
+            {canEditSubmitted
+              ? "Administrators var labot jau iesniegtos rādījumus un ievadīt atlikušos."
+              : hasLockedReading
+                ? "Jau iesniegtos rādījumus nevar labot. Ievadiet atlikušos — tukšos varēsiet nodot vēlāk."
+                : "Ievadiet pašreizējos rādījumus. Tukšos skaitītājus varēsiet nodot vēlāk."}
           </p>
         </div>
         <TooltipIconButton
@@ -546,10 +610,12 @@ export function MeterReadingForm({
         {meterGroups.map((group, index) => {
           const rows = group.types.flatMap((typeGroup) =>
             typeGroup.meters.map((meter) => {
-              const locked = submittedReadings[meter.id] !== undefined;
-              const previousReading = locked
-                ? (submittedPreviousReadings[meter.id] ?? meter.baselineReading)
-                : meter.previousReading;
+              const locked = !canEditSubmitted && submittedReadings[meter.id] !== undefined;
+              const previousReading = previousReadingForMeter(
+                meter,
+                submittedReadings,
+                submittedPreviousReadings,
+              );
               const currentValue = locked ? submittedReadings[meter.id] : parsedValues[meter.id];
 
               return {
@@ -588,9 +654,9 @@ export function MeterReadingForm({
           className="w-full !py-3"
           loading={pendingAction === "submit"}
           disabled={isBusy}
-          icon={<IconSend />}
+          icon={canEditSubmitted ? <IconSave /> : <IconSend />}
         >
-          Iesniegt rādījumus
+          {canEditSubmitted ? "Saglabāt rādījumus" : "Iesniegt rādījumus"}
         </ActionButton>
 
         {showWhatsappSend ? (

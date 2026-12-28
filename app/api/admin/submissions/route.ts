@@ -8,6 +8,7 @@ import {
   ADMIN_SUBMISSION_SEARCH_MAX_LENGTH,
   type AdminSubmissionGroup,
   type AdminSubmissionHighlightFilter,
+  type AdminSubmissionPendingFilter,
 } from "@/app/lib/utility/submission-board";
 
 function parseHighlight(value: string | null): AdminSubmissionHighlightFilter | null {
@@ -15,6 +16,16 @@ function parseHighlight(value: string | null): AdminSubmissionHighlightFilter | 
     return "all";
   }
   if (value === "high" || value === "lower") {
+    return value;
+  }
+  return null;
+}
+
+function parsePendingFilter(value: string | null): AdminSubmissionPendingFilter | null {
+  if (value === null || value === "" || value === "all") {
+    return "all";
+  }
+  if (value === "missing" || value === "partial") {
     return value;
   }
   return null;
@@ -48,6 +59,7 @@ export async function GET(request: NextRequest) {
 
   const group = parseGroup(request.nextUrl.searchParams.get("group"));
   const highlight = parseHighlight(request.nextUrl.searchParams.get("highlight"));
+  const pendingFilter = parsePendingFilter(request.nextUrl.searchParams.get("pending"));
   const offset = parseNonNegativeInt(request.nextUrl.searchParams.get("offset"), 0);
   const limit = parseNonNegativeInt(
     request.nextUrl.searchParams.get("limit"),
@@ -57,6 +69,7 @@ export async function GET(request: NextRequest) {
   if (
     group === null ||
     highlight === null ||
+    pendingFilter === null ||
     offset === null ||
     limit === null ||
     offset > 100_000 ||
@@ -87,6 +100,7 @@ export async function GET(request: NextRequest) {
       limit,
       query,
       highlight,
+      pendingFilter,
     });
 
     if (group) {
@@ -97,6 +111,7 @@ export async function GET(request: NextRequest) {
           group,
           summary: board.summary,
           highlightCounts: board.highlightCounts,
+          pendingCounts: board.pendingCounts,
           ...page,
         },
       });
@@ -107,6 +122,7 @@ export async function GET(request: NextRequest) {
       data: {
         summary: board.summary,
         highlightCounts: board.highlightCounts,
+        pendingCounts: board.pendingCounts,
         submitted: board.submitted,
         pending: board.pending,
       },

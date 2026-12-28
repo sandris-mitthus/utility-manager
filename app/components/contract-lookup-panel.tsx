@@ -15,16 +15,19 @@ import { runPendingAction } from "@/app/lib/run-pending-action";
 import { buildFaqItems, renderStoredFaqItems } from "@/app/lib/utility/faq-items";
 import { DEFAULT_LOGO_HEIGHT_PX } from "@/app/lib/settings/types";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
+import type { AdminReadingEdit } from "@/app/lib/auth/admin-reading-edit";
 import type { FaqRecord, PublicLookupResult } from "@/app/lib/utility/types";
 
 export function ContractLookupPanel({
   faqs = null,
   logoUrl = null,
   logoHeightPx = DEFAULT_LOGO_HEIGHT_PX,
+  adminEdit = null,
 }: {
   faqs?: FaqRecord[] | null;
   logoUrl?: string | null;
   logoHeightPx?: number;
+  adminEdit?: AdminReadingEdit | null;
 }) {
   const { settings, lookupClient } = usePublicData();
   const [clientLookup, setClientLookup] = useState("");
@@ -78,6 +81,7 @@ export function ContractLookupPanel({
           submissionToken={lookupResult.submissionToken}
           submittedReadings={lookupResult.submittedReadings}
           submittedPreviousReadings={lookupResult.submittedPreviousReadings}
+          adminEdit={adminEdit}
           onBack={() => resetLookup()}
           onSubmissionComplete={() => resetLookup(true)}
         />

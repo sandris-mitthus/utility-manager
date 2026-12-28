@@ -22,6 +22,7 @@ export const ADMIN_SUBMISSION_SEARCH_MAX_LENGTH = 80;
 
 export type AdminSubmissionGroup = "submitted" | "pending";
 export type AdminSubmissionHighlightFilter = "all" | "high" | "lower";
+export type AdminSubmissionPendingFilter = "all" | "missing" | "partial";
 
 export type AdminSubmissionBoardMeter = {
   id: string;
@@ -37,6 +38,7 @@ export type AdminSubmissionBoardRow = {
     clientNumber: string;
     name: string;
     address: string;
+    publicToken: string;
   };
   submitted: boolean;
   partial: boolean;
@@ -63,6 +65,12 @@ export type AdminSubmissionHighlightCounts = {
   lower: number;
 };
 
+export type AdminSubmissionPendingCounts = {
+  all: number;
+  missing: number;
+  partial: number;
+};
+
 export type AdminSubmissionGroupPage = {
   rows: AdminSubmissionBoardRow[];
   total: number;
@@ -79,6 +87,7 @@ export type AdminSubmissionBoard = {
 export type AdminSubmissionBoardView = {
   summary: AdminSubmissionBoardSummary;
   highlightCounts: AdminSubmissionHighlightCounts;
+  pendingCounts: AdminSubmissionPendingCounts;
   submitted: AdminSubmissionGroupPage;
   pending: AdminSubmissionGroupPage;
 };
@@ -123,6 +132,7 @@ export function buildAdminSubmissionBoard(
         clientNumber: client.clientNumber,
         name: client.name,
         address: client.address,
+        publicToken: client.publicToken,
       },
       submitted: fullySubmitted,
       partial: Boolean(submission) && !fullySubmitted,
@@ -321,6 +331,39 @@ export function submissionRowMatchesHighlight(
   return true;
 }
 
+export function submissionRowMatchesPendingFilter(
+  row: AdminSubmissionBoardRow,
+  pendingFilter: AdminSubmissionPendingFilter,
+): boolean {
+  if (pendingFilter === "partial") {
+    return row.partial;
+  }
+
+  if (pendingFilter === "missing") {
+    return !row.partial;
+  }
+
+  return true;
+}
+
+export function countAdminSubmissionPending(
+  rows: AdminSubmissionBoardRow[],
+): AdminSubmissionPendingCounts {
+  let partial = 0;
+
+  for (const row of rows) {
+    if (row.partial) {
+      partial += 1;
+    }
+  }
+
+  return {
+    all: rows.length,
+    missing: rows.length - partial,
+    partial,
+  };
+}
+
 export function filterAdminSubmissionRows(
   rows: AdminSubmissionBoardRow[],
   query: string,
@@ -334,5 +377,20 @@ export function filterAdminSubmissionRows(
     }
 
     return submissionRowMatchesHighlight(row, highlight, limits);
+  });
+}
+
+export function filterAdminSubmissionPendingRows(
+  rows: AdminSubmissionBoardRow[],
+  query: string,
+  pendingFilter: AdminSubmissionPendingFilter = "all",
+): AdminSubmissionBoardRow[] {
+  const trimmed = query.trim();
+  return rows.filter((row) => {
+    if (trimmed && !submissionRowMatchesQuery(row, trimmed)) {
+      return false;
+    }
+
+    return submissionRowMatchesPendingFilter(row, pendingFilter);
   });
 }
