@@ -261,6 +261,8 @@ export function AdminDataProvider({
         consumptionEmailPrivateEnabled: settings.consumptionEmailPrivateEnabled,
         consumptionEmailBusinessEnabled: settings.consumptionEmailBusinessEnabled,
         consumptionEmailLowerEnabled: settings.consumptionEmailLowerEnabled,
+        consumptionEmailBatchSize: settings.consumptionEmailBatchSize,
+        consumptionEmailIntervalMinutes: settings.consumptionEmailIntervalMinutes,
         imapHost: settings.imapHost,
         emailPassword: settings.emailPassword,
         whatsappMode: settings.whatsappMode,

@@ -10,10 +10,12 @@ import { renderConsumptionAlertEmail, type AlertMeter } from "@/app/lib/utility/
 import { ResendRequestError, sendResendEmail } from "@/app/lib/utility/contact-email";
 import { isValidEmail, roundReading } from "@/app/lib/utility/helpers";
 import { getResendCredentials } from "@/app/lib/utility/integrations";
+import { normalizeConsumptionEmailBatchSize } from "@/app/lib/utility/consumption-alert-settings";
 import { READING_REMINDER_SEND_GAP_MS } from "@/app/lib/utility/reading-reminder-settings";
 import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import {
   loadAdminSettings,
+  loadAdminSubmissions,
   loadClientsWithMeters,
   loadSubmissionsSince,
 } from "@/app/lib/utility/repository";
@@ -24,11 +26,8 @@ import type {
   UtilitySubmission,
 } from "@/app/lib/utility/types";
 
-const BATCH_SIZE = 20;
 const MAX_ATTEMPTS = 3;
 const SEND_TIME_BUDGET_MS = 25_000;
-/** Cik ilgi atpakaļ skatās, ja cron kādu laiku nav izsaukts. */
-const LOOKBACK_MS = 7 * 24 * 60 * 60_000;
 const PREVIEW_LOOKBACK_MS = 31 * 24 * 60 * 60_000;
 /** Ja serveris apstājas sūtīšanas vidū, pēc šī laika mēģina vēlreiz. */
 const STUCK_SENDING_MS = 10 * 60_000;
@@ -117,26 +116,25 @@ function lowestLimit(settings: AdminContactSettings): number {
   return limits.length > 0 ? Math.min(...limits) : 0;
 }
 
-/** Rādījumi, kas iesniegti pēc attiecīgā slēdža ieslēgšanas un sasniedz robežu vai ir mazāki par iepriekšējo. */
+/** Aktuālā mēneša rādījumi, kas sasniedz robežu, un mazāki rādījumi pēc slēdža ieslēgšanas. */
 async function loadCandidates(settings: AdminContactSettings): Promise<AlertCandidate[]> {
-  const startOf = (enabled: boolean, since: string | null) =>
-    enabled ? Date.parse(since ?? "") : Number.NaN;
-  const since = {
-    private: startOf(settings.consumptionEmailPrivateEnabled, settings.consumptionEmailPrivateSince),
-    business: startOf(
-      settings.consumptionEmailBusinessEnabled,
-      settings.consumptionEmailBusinessSince,
-    ),
-    lower: startOf(settings.consumptionEmailLowerEnabled, settings.consumptionEmailLowerSince),
-  };
-  const starts = Object.values(since).filter(Number.isFinite);
-  if (starts.length === 0) {
+  const privateOn =
+    settings.consumptionEmailPrivateEnabled && settings.highConsumptionAlertM3 > 0;
+  const businessOn =
+    settings.consumptionEmailBusinessEnabled && settings.highConsumptionAlertBusinessM3 > 0;
+  const lowerSince = settings.consumptionEmailLowerEnabled
+    ? Date.parse(settings.consumptionEmailLowerSince ?? "")
+    : Number.NaN;
+  if (!privateOn && !businessOn && !Number.isFinite(lowerSince)) {
     return [];
   }
 
-  const from = Math.max(Math.min(...starts), Date.now() - LOOKBACK_MS);
-  const widestRule = { limitM3: lowestLimit(settings), lower: Number.isFinite(since.lower) };
-  const submissions = (await loadSubmissionsSince(new Date(from).toISOString())).filter((submission) =>
+  const month = getReadingMonthKey();
+  const widestRule = {
+    limitM3: privateOn || businessOn ? lowestLimit(settings) : 0,
+    lower: Number.isFinite(lowerSince),
+  };
+  const submissions = (await loadAdminSubmissions(month)).filter((submission) =>
     mayMatch(submission, widestRule),
   );
   const loaded = await loadClientsWithMeters([...new Set(submissions.map((item) => item.clientId))]);
@@ -147,11 +145,12 @@ async function loadCandidates(settings: AdminContactSettings): Promise<AlertCand
       return [];
     }
 
+    const business = isBusinessClientName(entry.client.name);
+    const highOn = business ? businessOn : privateOn;
     const submittedAt = Date.parse(submission.submittedAt);
-    const highStart = isBusinessClientName(entry.client.name) ? since.business : since.private;
     const meters = alertMeters(submission, entry.meters, {
-      limitM3: submittedAt >= highStart ? consumptionLimitForClient(entry.client.name, settings) : 0,
-      lower: submittedAt >= since.lower,
+      limitM3: highOn ? consumptionLimitForClient(entry.client.name, settings) : 0,
+      lower: submittedAt >= lowerSince,
     });
     if (meters.length === 0) {
       return [];
@@ -415,12 +414,25 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
     return skipped("Patēriņa e-pasti ir izslēgti.");
   }
 
+  if (settings.consumptionEmailLastRunAt) {
+    const elapsed = Date.now() - Date.parse(settings.consumptionEmailLastRunAt);
+    if (
+      Number.isFinite(elapsed) &&
+      elapsed < settings.consumptionEmailIntervalMinutes * 60_000
+    ) {
+      return skipped("Intervāls vēl nav pagājis.");
+    }
+  }
+
   if (!(await getResendCredentials().catch(() => null))) {
     await recordRun(RESEND_OFF_MESSAGE);
     return skipped(RESEND_OFF_MESSAGE);
   }
 
-  const queue = (await loadQueue(settings)).slice(0, BATCH_SIZE);
+  const queue = (await loadQueue(settings)).slice(
+    0,
+    normalizeConsumptionEmailBatchSize(settings.consumptionEmailBatchSize),
+  );
   const startedAt = Date.now();
   let sent = 0;
   let failed = 0;

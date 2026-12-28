@@ -20,11 +20,9 @@ import {
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
 import {
-  IconAngleLeft,
   IconCheck,
   IconDownload,
   IconHash,
-  IconHome,
   IconSend,
   IconSpinner,
   IconUsers,
@@ -33,12 +31,10 @@ import { runPendingAction } from "@/app/lib/run-pending-action";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import {
   formatMonthLabel,
-  formatMonthNameNominative,
   formatReading,
-  getCurrentMonthKey,
-  shiftMonthKey,
   METER_TYPE_LABELS,
 } from "@/app/lib/utility/helpers";
+import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
 import { downloadReadingsFile } from "@/app/lib/utility/readings-csv";
 import {
@@ -116,8 +112,8 @@ export function AdminSubmissionsTab({
 }) {
   const { csrfToken, state, reloadSettings } = useAdminData();
   const canSendReport = Boolean(state.settings.readingsReportEmail.trim());
-  const currentMonth = getCurrentMonthKey();
-  const [selectedMonth, setSelectedMonth] = useState(initialMonth ?? currentMonth);
+  const currentMonth = getReadingMonthKey();
+  const [selectedMonth] = useState(currentMonth);
   const [pendingAction, setPendingAction] = useState<"csv" | "send" | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [confirmSend, setConfirmSend] = useState(false);
@@ -163,10 +159,7 @@ export function AdminSubmissionsTab({
   const appliedHighlightRef = useRef<AdminSubmissionHighlightFilter>("all");
   const highlightFilterRef = useRef<AdminSubmissionHighlightFilter>("all");
   const debouncedQueryRef = useRef("");
-  const [useServerBoard, setUseServerBoard] = useState(Boolean(initialBoard && initialMonth));
-  const previousMonthKey = shiftMonthKey(selectedMonth, -1);
-  const previousMonthLabel = formatMonthNameNominative(previousMonthKey);
-  const isCurrentMonth = selectedMonth === currentMonth;
+  const useServerBoard = Boolean(initialBoard && initialMonth);
   const isBusy = pendingAction !== null;
   const boardReady = summaryMonth === selectedMonth && summary !== null;
   const submittedMeterCount = boardReady ? summary.submittedMeterCount : 0;
@@ -482,11 +475,6 @@ export function AdminSubmissionsTab({
     };
   }, [csrfToken]);
 
-  function selectMonth(month: string) {
-    setUseServerBoard(false);
-    setSelectedMonth(month);
-  }
-
   async function handleDownloadCsv() {
     await runPendingAction("csv", setPendingAction, async () => {
       const response = await fetch(
@@ -598,26 +586,6 @@ export function AdminSubmissionsTab({
                 CSV
               </button>
             </div>
-            <button
-              type="button"
-              className={secondaryButtonClassName}
-              disabled={isBusy || showMonthLoading}
-              onClick={() => selectMonth(previousMonthKey)}
-            >
-              <IconAngleLeft />
-              {previousMonthLabel}
-            </button>
-            {!isCurrentMonth ? (
-              <button
-                type="button"
-                className={secondaryButtonClassName}
-                disabled={isBusy || showMonthLoading}
-                onClick={() => selectMonth(currentMonth)}
-              >
-                <IconHome />
-                Šis mēnesis
-              </button>
-            ) : null}
           </div>
           {canSendReport ? (
             <p className="text-xs text-zinc-500">

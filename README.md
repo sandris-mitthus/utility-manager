@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.58` (see [Changelog](#changelog))
+**Current version:** `1.0.59` (see [Changelog](#changelog))
 
 ---
 
@@ -19,7 +19,7 @@ Next.js app for utility readings — public client lookup, admin panel, Supabase
 ### Starter UI
 
 - **Sākums** (`/`) — meklēšana pēc klienta numura (`GET /api/public/lookup`) un rādījumu iesniegšana ar signed token; **tiešā saite** `/r/{public_token}` atver to pašu formu bez meklēšanas; `/r/{public_token}/copy` rāda e-pasta atbildes tekstu un ļauj to nokopēt; skaitītāji ir pa adresēm un veidiem, ar m³; jau nodotos rādījumus nevar labot, bet atlikušos var iesniegt vēlāk; ja visi šī mēneša rādījumi ir iesniegti, rāda „Rādījumi jau iesniegti” ar automātisku countdown atgriešanos uz sākumu; validācijas kļūdas rāda toast; FAQ jautājumi, kontakti un kopējamais rādījumu paraugs tiek ņemti no admin; rādījumu formā redzams tikai klienta numurs, bez vārda
-- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/inbox`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasta iestatījumi, FAQ, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); sadaļā **Iestatījumi → Epasti** var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu sarakstā un CSV ir kolonna **Avots** (`web` vai `epasts`); pārsniegts patēriņš ir sarkans, mazāks rādījums ir dzeltens; iesniegtos rādījumus var filtrēt ar **Visi**, **Pārsniegtie** un **Mazāks kā iepriekšējais**, un pie filtriem ir skaits; CSV un Excel failā pirms **Pēdējais rādījums** ir **Iepriekšējā mēneša rādījums**, un aiz tā **Patēriņš, m³**; poga **CSV** lejupielādē Excel failu ar tām pašām krāsām; ielādes laikā rādās riņķis; rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
+- **Administrācija** — katrai sadaļai ir savs URL: `/admin/submissions`, `/admin/inbox`, `/admin/clients`, `/admin/meters`; **Iestatījumi** apakšizvēlnē ir iestatījumi, e-pasta iestatījumi, FAQ, WhatsApp, **Integrācijas** (Resend) un **API** (telefona aģents); sadaļā **Iestatījumi → Epasti** var nosūtīt demo klientu e-pastu no `email-design.html`: vispirms izvēloties līgumu vai ievadot vienu vai vairākus e-pastus; katrs e-pasts pievieno savus līgumus kā badge, lauks pēc tam iztukšojas, un ar **X** var noņemt līgumu no sūtīšanas; `/admin` novirza uz rādījumiem; rādījumu sarakstā un CSV ir kolonna **Avots** (`web` vai `epasts`); pārsniegts patēriņš ir sarkans, mazāks rādījums ir dzeltens; iesniegtos rādījumus var filtrēt ar **Visi**, **Pārsniegtie** un **Mazāks kā iepriekšējais**, un pie filtriem ir skaits; `/admin/submissions` un `/admin/inbox` rāda tikai aktuālā mēneša datus; CSV un Excel failā pirms **Pēdējais rādījums** ir **Iepriekšējā mēneša rādījums**, un aiz tā **Patēriņš, m³**; poga **CSV** lejupielādē Excel failu ar tām pašām krāsām; ielādes laikā rādās riņķis; rādījumu, klientu un skaitītāju saraksti ielādē pa 40 ierakstiem, bet live search atrod visus; joslā e-pasts ir labajā pusē un saīsinās, ja neietilpst; CSRF + rate limit admin API
 - **Sistēmas nosaukums, logotips un publiskais domēns** — `app_settings.app_name`, logotips un `public_site_url` ir rediģējami sadaļā **Iestatījumi**. Nosaukums rādās pārlūka cilnē, administrācijas joslas tooltip un e-pasta sūtītāja vārdā. Logotips ir pārlūka ikona, sākumlapā virs formas (augstums pikseļos) un joslā nosaukuma vietā (noklusējuma nosaukums: “Utility Manager”). Publiskais domēns ir e-pasta pogas, klientu rādījumu saišu, cron adrešu un API endpoint pamats.
 - **SectionPage** layout helper for new screens
 
@@ -56,7 +56,7 @@ WhatsApp brīva teksta ziņas ir atļautas tikai 24 h laikā pēc saņēmēja p�
 - **`readings_submissions.sources`** (`032`) — katram skaitītājam saglabā avotu (`web`, `email`, `whatsapp`, `phone`); CSV un `/admin/submissions` rāda `web` vai `epasts`
 - **`contact_settings` atskaites lauki** (`034`, `035`) — e-pasts, mēneša diena un laiks rādījumu CSV nosūtīšanai; Google Sheet tabula noņemta (`033`)
 - **`contact_settings.high_consumption_alert_m3`** (`036`) un **`high_consumption_alert_business_m3`** (`038`) — patēriņa robežas privātpersonām un juridiskām personām; `0` izslēdz sarkano izcēlumu. Juridiska persona ir klients, kura nosaukumā ir «SIA» vai «Sabiedrība ar ierobežotu atbildību»
-- **Patēriņa e-pasti** (`038`, `039`) — slēdži sūta klientam vienu vēstuli par līgumu, ja patēriņš sasniedz robežu vai rādījums ir mazāks par iepriekšējo; cron `GET /api/cron/consumption-alerts`
+- **Patēriņa e-pasti** (`038`, `039`, `040`) — slēdži sūta klientam vienu vēstuli par līgumu, ja patēriņš sasniedz robežu vai rādījums ir mazāks par iepriekšējo; liela patēriņa rinda ietver aktuālā mēneša rādījumus; porciju un intervālu nosaka adminā; cron `GET /api/cron/consumption-alerts`
 - **Teksta e-pastu pārsūtīšana** (`037`) — `text_forward_settings` un iesūtnes lauki `forwarded_at`, `forwarded_to`; cron `GET /api/cron/forward-text-emails`
 - **`contact_settings.reading_window_days`** (`021`) — `0` nozīmē visu mēnesi, citādi rādījumus drīkst nodot tikai pēdējās tik dienas (Eiropas/Rīgas laiks)
 - **`site_integrations`** (`022`, `023`) — Resend: sūtītāja e-pasts, API atslēga un Reply-To; atslēga paliek serverī. Ieslēgta integrācija sūta rādījumu paziņojuma e-pastu; citādi paliek SMTP. Telefona aģenta piekļuves atslēga (`voice_agent`) paliek serverī; `GET/POST /api/agent` atrod klientu un saglabā rādījumu
@@ -224,7 +224,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/ap
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/readings-report"
 ```
 
-**Patēriņa e-pasti:** admin **Iestatījumi** norāda robežas un slēdžus. Viens cron uzdevums sūta klientam vienu vēstuli par līgumu, ja patēriņš sasniedz robežu vai rādījums ir mazāks par iepriekšējo. Ja līgumā ir abi gadījumi, abi skaitītāji ir tajā pašā vēstulē. Sūta tikai par rādījumiem, kas iesniegti pēc slēdža ieslēgšanas.
+**Patēriņa e-pasti:** admin **Iestatījumi** norāda robežas un slēdžus. Kad kāds slēdzis ir ieslēgts, turpat norāda porcijas lielumu un minūtes starp porcijām. Viens cron uzdevums sūta klientam vienu vēstuli par līgumu, ja patēriņš sasniedz robežu vai rādījums ir mazāks par iepriekšējo. Ja līgumā ir abi gadījumi, abi skaitītāji ir tajā pašā vēstulē. Liela patēriņa e-pasts iet par aktuālā mēneša rādījumiem, kas sasniedz robežu. Mazāka rādījuma e-pasts iet tikai par rādījumiem, kas iesniegti pēc slēdža ieslēgšanas. Plānotājs var izsaukt adresi katru minūti. Ātrāk par iestatīto intervālu jauna porcija netiek sūtīta.
 
 ```bash
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/consumption-alerts"
@@ -336,6 +336,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.59
+
+- **Patēriņa e-pasti** — rindā ir visi aktuālā mēneša līgumi, kuru patēriņš sasniedz robežu; porciju un intervālu var iestatīt, kad cron bloks ir redzams
+- **Rādījumi un Epasti** — `/admin/submissions` un `/admin/inbox` rāda tikai aktuālā mēneša datus
+- **E-pasta teksts** — liela patēriņa vēstule beidzas ar «Ja rādījums ir pareizs, nekas nav jādara.»
 
 ### v1.0.58
 

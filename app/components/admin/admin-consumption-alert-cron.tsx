@@ -131,10 +131,14 @@ function AlertEmailPreview({ refreshKey }: { refreshKey: string }) {
 /** Viens cron uzdevums visiem patēriņa e-pastu slēdžiem. */
 export function AdminConsumptionAlertCron({
   unsaved,
+  batchSize,
+  intervalMinutes,
   refreshKey,
   onFeedback,
 }: {
   unsaved: boolean;
+  batchSize: number;
+  intervalMinutes: number;
   /** Mainās pēc saglabāšanas, lai skaitļus nolasītu no jauna. */
   refreshKey: string;
   onFeedback: (feedback: { message: string; variant: FeedbackToastVariant }) => void;
@@ -195,12 +199,13 @@ export function AdminConsumptionAlertCron({
         <h3 className="text-sm font-semibold text-zinc-900">Patēriņa e-pastu cron uzdevums</h3>
         <p className="mt-1 text-xs text-zinc-500">
           Viens uzdevums apstrādā visus trīs slēdžus, un par vienu līgumu aiziet viena vēstule. E-pasts aiziet uz
-          klienta kartītē norādīto adresi un tikai par rādījumiem, kas iesniegti pēc slēdža
-          ieslēgšanas. Klienti bez e-pasta tiek izlaisti.
+          klienta kartītē norādīto adresi. Liela patēriņa e-pasts iet par aktuālā mēneša
+          rādījumiem, kas sasniedz robežu. Mazāka rādījuma e-pasts iet tikai par rādījumiem,
+          kas iesniegti pēc slēdža ieslēgšanas. Klienti bez e-pasta tiek izlaisti.
         </p>
         {unsaved ? (
           <p className="mt-2 text-xs font-medium text-amber-700">
-            Slēdža izmaiņas stāsies spēkā pēc pogas «Saglabāt» nospiešanas.
+            Izmaiņas stāsies spēkā pēc pogas «Saglabāt» nospiešanas.
           </p>
         ) : null}
       </div>
@@ -253,7 +258,8 @@ export function AdminConsumptionAlertCron({
       </div>
       <p className="text-xs text-zinc-500">
         cron-job.org izveido uzdevumu ar šo adresi un galveni Authorization. Metode: GET. Grafiks:
-        ik pēc 5 minūtēm. Vienā reizē tiek nosūtīti līdz 20 e-pastiem.
+        katru minūti. Ātrāk par {intervalMinutes} minūtēm jauna porcija netiek sūtīta. Vienā reizē
+        tiek nosūtīti līdz {batchSize} e-pastiem.
       </p>
 
       {loadError ? (

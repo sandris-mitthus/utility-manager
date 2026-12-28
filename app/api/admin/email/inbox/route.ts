@@ -7,7 +7,7 @@ import {
   deleteEmailInboxMessage,
   EMAIL_INBOX_LIST_LIMIT,
   getEmailInboxMessage,
-  listEmailInboxMessages,
+  listCurrentMonthEmailInboxMessages,
   loadEmailFetchState,
   reparseAllEmailInboxMessages,
   reparseOutdatedEmailInboxMessages,
@@ -27,7 +27,7 @@ export const runtime = "nodejs";
 
 async function loadInboxResponseData() {
   const [messages, fetchState] = await Promise.all([
-    listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
+    listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
     loadEmailFetchState(),
   ]);
 
@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
   try {
     if (action === "reparse") {
       const reparsedCount = await reparseAllEmailInboxMessages();
-      const messages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
 
     if (action === "import") {
       const importSummary = await runEmailInboxImportPipeline(EMAIL_IMPORT_BATCH_SIZE);
-      const messages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
             success: false,
             message: emailImportSkipMessage(readiness.reason),
             data: {
-              messages: await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
+              messages: await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
               fetchState: await loadEmailFetchState(),
             },
           },
@@ -170,7 +170,7 @@ export async function POST(request: NextRequest) {
         state.meters,
         { allowSystemNotification: true },
       );
-      const messages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -205,7 +205,7 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await fetchContactInboxEmails();
-    const messages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+    const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
@@ -254,7 +254,7 @@ export async function DELETE(request: NextRequest) {
   try {
     await deleteEmailInboxMessage(parsed.data.id);
     const [messages, fetchState] = await Promise.all([
-      listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
+      listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
       loadEmailFetchState(),
     ]);
 

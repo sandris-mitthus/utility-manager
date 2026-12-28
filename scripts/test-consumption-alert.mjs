@@ -54,7 +54,8 @@ for (const [meters, reason] of [
   assert.ok(email.text.includes(reason) && email.html.includes(reason), reason);
   for (const body of [email.text, email.html]) {
     assert.equal(body.includes("nekas nav jādara"), meters.includes(high));
-    assert.equal(body.includes("Ja rādījumā ir kļūda"), meters.includes(lower));
+    assert.ok(!body.includes("Ja rādījumā ir kļūda"));
+    assert.ok(!body.includes("skaitītājs ir nomainīts"));
     assert.ok(!body.includes("noplūdes"));
   }
   assert.ok(meters.every((item) => email.html.includes(item.meter.number)));

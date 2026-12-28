@@ -1,15 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead } from "@/app/lib/auth/require-admin-mutation";
-import { getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import { loadAdminReadingsCsv, loadAdminReadingsXlsx } from "@/app/lib/utility/repository";
-
-function parseMonth(value: string | null): string {
-  const month = value?.trim() ?? "";
-  if (/^\d{4}-\d{2}$/.test(month)) {
-    return month;
-  }
-  return getCurrentMonthKey();
-}
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminRead(request);
@@ -17,7 +9,7 @@ export async function GET(request: NextRequest) {
     return auth.response;
   }
 
-  const month = parseMonth(request.nextUrl.searchParams.get("month"));
+  const month = getReadingMonthKey();
 
   try {
     if (request.nextUrl.searchParams.get("format") === "xlsx") {

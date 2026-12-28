@@ -36,6 +36,8 @@ export const contactSettingsSchema = z
     consumptionEmailPrivateEnabled: z.boolean().optional(),
     consumptionEmailBusinessEnabled: z.boolean().optional(),
     consumptionEmailLowerEnabled: z.boolean().optional(),
+    consumptionEmailBatchSize: z.number().int().min(1).max(30).optional(),
+    consumptionEmailIntervalMinutes: z.number().int().min(1).max(1440).optional(),
     appName: z.string().trim().min(1).max(80).optional(),
     publicSiteUrl: z.string().trim().min(1).max(300).optional(),
   })

@@ -1,6 +1,11 @@
 import { createAdminClient } from "@/app/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/app/lib/supabase/env";
 import {
+  getReadingMonthKey,
+  isInReadingMonth,
+  readingMonthRange,
+} from "@/app/lib/utility/reading-window";
+import {
   EMAIL_PARSE_VERSION,
   getParseStatusFromParsed,
   parseMeterEmail,
@@ -167,6 +172,46 @@ export async function listEmailInboxMessages(limit = EMAIL_INBOX_LIST_LIMIT): Pr
   }
 
   return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
+/** Admin sarakstam: tikai aktuālā Rīgas mēneša e-pasti. */
+export async function listCurrentMonthEmailInboxMessages(
+  limit = EMAIL_INBOX_LIST_LIMIT,
+): Promise<EmailInboxMessage[]> {
+  requireDb();
+  const month = getReadingMonthKey();
+  const { startIso, endIso } = readingMonthRange(month);
+  const supabase = createAdminClient();
+  const [received, missingReceived] = await Promise.all([
+    supabase
+      .from("email_inbox_messages")
+      .select(INBOX_SELECT_COLUMNS)
+      .gte("received_at", startIso)
+      .lt("received_at", endIso)
+      .order("fetched_at", { ascending: false })
+      .limit(limit),
+    supabase
+      .from("email_inbox_messages")
+      .select(INBOX_SELECT_COLUMNS)
+      .is("received_at", null)
+      .gte("fetched_at", startIso)
+      .lt("fetched_at", endIso)
+      .order("fetched_at", { ascending: false })
+      .limit(limit),
+  ]);
+
+  if (received.error) {
+    throw new Error(received.error.message);
+  }
+  if (missingReceived.error) {
+    throw new Error(missingReceived.error.message);
+  }
+
+  return [...((received.data ?? []) as InboxRow[]), ...((missingReceived.data ?? []) as InboxRow[])]
+    .map(mapInboxRow)
+    .filter((message) => isInReadingMonth(message.receivedAt ?? message.fetchedAt, month))
+    .sort((left, right) => Date.parse(right.fetchedAt) - Date.parse(left.fetchedAt))
+    .slice(0, limit);
 }
 
 /** Neieliktie un nepārsūtītie e-pasti, vecākie vispirms. */

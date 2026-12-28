@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead } from "@/app/lib/auth/require-admin-mutation";
-import { getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import { loadAdminSubmissionBoardView } from "@/app/lib/utility/repository";
 import {
   ADMIN_SUBMISSION_PAGE_SIZE,
@@ -9,14 +9,6 @@ import {
   type AdminSubmissionGroup,
   type AdminSubmissionHighlightFilter,
 } from "@/app/lib/utility/submission-board";
-
-function parseMonth(value: string | null): string {
-  const month = value?.trim() ?? "";
-  if (/^\d{4}-\d{2}$/.test(month)) {
-    return month;
-  }
-  return getCurrentMonthKey();
-}
 
 function parseHighlight(value: string | null): AdminSubmissionHighlightFilter | null {
   if (value === null || value === "" || value === "all") {
@@ -77,7 +69,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const month = parseMonth(request.nextUrl.searchParams.get("month"));
+  const month = getReadingMonthKey();
   const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
 
   if (query.length > ADMIN_SUBMISSION_SEARCH_MAX_LENGTH) {

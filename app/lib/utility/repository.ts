@@ -60,6 +60,12 @@ import {
   readingWindowClosedMessage,
 } from "@/app/lib/utility/reading-window";
 import {
+  CONSUMPTION_EMAIL_DEFAULT_BATCH_SIZE,
+  CONSUMPTION_EMAIL_DEFAULT_INTERVAL_MINUTES,
+  normalizeConsumptionEmailBatchSize,
+  normalizeConsumptionEmailIntervalMinutes,
+} from "@/app/lib/utility/consumption-alert-settings";
+import {
   normalizeReminderBatchSize,
   normalizeReminderIntervalMinutes,
   READING_REMINDER_DEFAULT_BATCH_SIZE,
@@ -163,6 +169,8 @@ type ContactSettingsRow = {
   consumption_email_lower_since?: string | null;
   consumption_email_last_run_at?: string | null;
   consumption_email_last_error?: string | null;
+  consumption_email_batch_size?: number | string | null;
+  consumption_email_interval_minutes?: number | string | null;
 };
 
 type SubmissionRow = {
@@ -203,6 +211,8 @@ const HIGH_CONSUMPTION_ALERT_COLUMNS = [
   "consumption_email_lower_since",
   "consumption_email_last_run_at",
   "consumption_email_last_error",
+  "consumption_email_batch_size",
+  "consumption_email_interval_minutes",
 ];
 const WHATSAPP_PUBLIC_COLUMNS = ["whatsapp_mode", "whatsapp_message_template"];
 const WHATSAPP_ADMIN_COLUMNS = [
@@ -539,6 +549,12 @@ function mapAdminSettings(row: ContactSettingsRow): AdminContactSettings {
     consumptionEmailLowerSince: row.consumption_email_lower_since ?? null,
     consumptionEmailLastRunAt: row.consumption_email_last_run_at ?? null,
     consumptionEmailLastError: row.consumption_email_last_error?.trim() ?? "",
+    consumptionEmailBatchSize: normalizeConsumptionEmailBatchSize(
+      Number(row.consumption_email_batch_size ?? CONSUMPTION_EMAIL_DEFAULT_BATCH_SIZE),
+    ),
+    consumptionEmailIntervalMinutes: normalizeConsumptionEmailIntervalMinutes(
+      Number(row.consumption_email_interval_minutes ?? CONSUMPTION_EMAIL_DEFAULT_INTERVAL_MINUTES),
+    ),
   };
 }
 
@@ -2046,6 +2062,18 @@ function buildContactSettingsUpdatePayload(
     if (settings.consumptionEmailLowerEnabled !== undefined) {
       payload.consumption_email_lower_enabled = settings.consumptionEmailLowerEnabled;
     }
+
+    if (settings.consumptionEmailBatchSize !== undefined) {
+      payload.consumption_email_batch_size = normalizeConsumptionEmailBatchSize(
+        settings.consumptionEmailBatchSize,
+      );
+    }
+
+    if (settings.consumptionEmailIntervalMinutes !== undefined) {
+      payload.consumption_email_interval_minutes = normalizeConsumptionEmailIntervalMinutes(
+        settings.consumptionEmailIntervalMinutes,
+      );
+    }
   }
 
   const updatesWhatsapp =
@@ -2162,7 +2190,8 @@ function buildContactSettingsUpdatePayload(
 }
 
 /**
- * E-pastus sūta tikai par rādījumiem, kas iesniegti pēc slēdža ieslēgšanas.
+ * Liela patēriņa e-pasts iet par aktuālā mēneša rādījumiem, kas sasniedz robežu.
+ * Mazāka rādījuma e-pasts iet tikai par rādījumiem, kas iesniegti pēc slēdža ieslēgšanas.
  * Patēriņa slēdzis bez robežas nevar būt ieslēgts. Mazākiem rādījumiem robežas nav.
  */
 async function applyConsumptionEmailStart(

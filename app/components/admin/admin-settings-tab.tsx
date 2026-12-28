@@ -14,7 +14,15 @@ import {
   labelClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
-import { IconCalendar, IconGauge, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
+import { IconCalendar, IconClock, IconGauge, IconHash, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
+import {
+  CONSUMPTION_EMAIL_DEFAULT_BATCH_SIZE,
+  CONSUMPTION_EMAIL_DEFAULT_INTERVAL_MINUTES,
+  CONSUMPTION_EMAIL_MAX_BATCH_SIZE,
+  CONSUMPTION_EMAIL_MAX_INTERVAL_MINUTES,
+  normalizeConsumptionEmailBatchSize,
+  normalizeConsumptionEmailIntervalMinutes,
+} from "@/app/lib/utility/consumption-alert-settings";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
 import { AdminConsumptionAlertCron } from "@/app/components/admin/admin-consumption-alert-cron";
@@ -51,6 +59,12 @@ function toDraft(settings: AdminContactSettings, appName: string, publicSiteUrl:
     consumptionEmailPrivateEnabled: settings.consumptionEmailPrivateEnabled === true,
     consumptionEmailBusinessEnabled: settings.consumptionEmailBusinessEnabled === true,
     consumptionEmailLowerEnabled: settings.consumptionEmailLowerEnabled === true,
+    consumptionEmailBatchSize: normalizeConsumptionEmailBatchSize(
+      settings.consumptionEmailBatchSize ?? CONSUMPTION_EMAIL_DEFAULT_BATCH_SIZE,
+    ),
+    consumptionEmailIntervalMinutes: normalizeConsumptionEmailIntervalMinutes(
+      settings.consumptionEmailIntervalMinutes ?? CONSUMPTION_EMAIL_DEFAULT_INTERVAL_MINUTES,
+    ),
   };
 }
 
@@ -185,6 +199,8 @@ export function AdminSettingsTab() {
         consumptionEmailPrivateEnabled: privateEmails,
         consumptionEmailBusinessEnabled: businessEmails,
         consumptionEmailLowerEnabled: lowerEmails,
+        consumptionEmailBatchSize: draft.consumptionEmailBatchSize,
+        consumptionEmailIntervalMinutes: draft.consumptionEmailIntervalMinutes,
       });
 
       if (!result.ok) {
@@ -331,21 +347,81 @@ export function AdminSettingsTab() {
         </div>
 
         {privateEmails || businessEmails || lowerEmails ? (
-          <AdminConsumptionAlertCron
-            unsaved={
-              privateEmails !== savedSettings.consumptionEmailPrivateEnabled ||
-              businessEmails !== savedSettings.consumptionEmailBusinessEnabled ||
-              lowerEmails !== savedSettings.consumptionEmailLowerEnabled
-            }
-            refreshKey={[
-              savedSettings.highConsumptionAlertM3,
-              savedSettings.highConsumptionAlertBusinessM3,
-              savedSettings.consumptionEmailPrivateSince,
-              savedSettings.consumptionEmailBusinessSince,
-              savedSettings.consumptionEmailLowerSince,
-            ].join("|")}
-            onFeedback={setFeedback}
-          />
+          <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="settings-consumption-email-batch" className={labelClassName}>
+                  E-pasti vienā porcijā
+                </label>
+                <IconInput
+                  id="settings-consumption-email-batch"
+                  type="number"
+                  min={1}
+                  max={CONSUMPTION_EMAIL_MAX_BATCH_SIZE}
+                  step={1}
+                  inputMode="numeric"
+                  value={draft.consumptionEmailBatchSize}
+                  disabled={isBusy}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      consumptionEmailBatchSize: normalizeConsumptionEmailBatchSize(
+                        Number(event.target.value),
+                      ),
+                    })
+                  }
+                  icon={<IconHash className="size-4" />}
+                  wrapperClassName="mt-1 max-w-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="settings-consumption-email-interval" className={labelClassName}>
+                  Minūtes starp porcijām
+                </label>
+                <IconInput
+                  id="settings-consumption-email-interval"
+                  type="number"
+                  min={1}
+                  max={CONSUMPTION_EMAIL_MAX_INTERVAL_MINUTES}
+                  step={1}
+                  inputMode="numeric"
+                  value={draft.consumptionEmailIntervalMinutes}
+                  disabled={isBusy}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      consumptionEmailIntervalMinutes: normalizeConsumptionEmailIntervalMinutes(
+                        Number(event.target.value),
+                      ),
+                    })
+                  }
+                  icon={<IconClock className="size-4" />}
+                  wrapperClassName="mt-1 max-w-xs"
+                />
+              </div>
+            </div>
+            <AdminConsumptionAlertCron
+              unsaved={
+                privateEmails !== savedSettings.consumptionEmailPrivateEnabled ||
+                businessEmails !== savedSettings.consumptionEmailBusinessEnabled ||
+                lowerEmails !== savedSettings.consumptionEmailLowerEnabled ||
+                draft.consumptionEmailBatchSize !== savedSettings.consumptionEmailBatchSize ||
+                draft.consumptionEmailIntervalMinutes !== savedSettings.consumptionEmailIntervalMinutes
+              }
+              batchSize={draft.consumptionEmailBatchSize}
+              intervalMinutes={draft.consumptionEmailIntervalMinutes}
+              refreshKey={[
+                savedSettings.highConsumptionAlertM3,
+                savedSettings.highConsumptionAlertBusinessM3,
+                savedSettings.consumptionEmailPrivateSince,
+                savedSettings.consumptionEmailBusinessSince,
+                savedSettings.consumptionEmailLowerSince,
+                savedSettings.consumptionEmailBatchSize,
+                savedSettings.consumptionEmailIntervalMinutes,
+              ].join("|")}
+              onFeedback={setFeedback}
+            />
+          </>
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">

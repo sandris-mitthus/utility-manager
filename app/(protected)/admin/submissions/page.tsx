@@ -1,5 +1,5 @@
 import { AdminSubmissionsTab } from "@/app/components/admin/admin-submissions-tab";
-import { getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import { getReadingMonthKey } from "@/app/lib/utility/reading-window";
 import { loadAdminSubmissionBoardView } from "@/app/lib/utility/repository";
 import {
   ADMIN_SUBMISSION_PAGE_SIZE,
@@ -7,7 +7,7 @@ import {
 } from "@/app/lib/utility/submission-board";
 
 export default async function AdminSubmissionsPage() {
-  const month = getCurrentMonthKey();
+  const month = getReadingMonthKey();
   let initialBoard: AdminSubmissionBoardView | undefined;
 
   try {

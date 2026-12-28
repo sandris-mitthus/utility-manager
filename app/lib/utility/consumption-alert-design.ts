@@ -31,15 +31,10 @@ const REASON = {
     "Vienam skaitītājam patēriņš ir neierasti liels, citam rādījums ir mazāks par iepriekšējo, tāpēc lūdzam pārbaudīt, vai rādījumi ir pareizi.",
 };
 
-const IF_WRONG =
-  "Ja rādījumā ir kļūda, atbildiet uz šo e-pastu un norādiet klienta numuru, skaitītāja numuru un pareizo rādījumu.";
 const CLOSING = {
   high: ["Ja rādījums ir pareizs, nekas nav jādara."],
-  lower: ["Ja skaitītājs ir nomainīts, lūdzam par to paziņot, atbildot uz šo e-pastu.", IF_WRONG],
-  mixed: [
-    "Ja lielais patēriņš ir pareizs, par to nekas nav jādara. Ja skaitītājs ir nomainīts, lūdzam par to paziņot, atbildot uz šo e-pastu.",
-    IF_WRONG,
-  ],
+  lower: [] as string[],
+  mixed: ["Ja lielais patēriņš ir pareizs, par to nekas nav jādara."],
 };
 
 function alertKind(meters: AlertMeter[]): keyof typeof REASON {
@@ -128,17 +123,21 @@ function emailHtml(input: ConsumptionAlertEmailInput, subject: string): string {
               </td>
             </tr>
             <tr>
-              <td style="padding:22px 28px 0;">
+              <td style="padding:22px 28px ${CLOSING[kind].length === 0 ? "18px" : "0"};">
                 <p style="margin:0 0 8px;${FONT}${CAPTION}">Rādījumi</p>${meters.map(meterHtml).join("")}
               </td>
             </tr>
-            <tr>
+            ${
+              CLOSING[kind].length === 0
+                ? ""
+                : `<tr>
               <td style="padding:14px 28px 28px;${FONT}font-size:15px;line-height:1.65;color:#3f3f46;">
                 ${CLOSING[kind]
                   .map((line, index) => `<p style="${index === 0 ? "margin:0;padding-top:20px;border-top:1px solid #e4e4e7;" : "margin:14px 0 0;"}">${line}</p>`)
                   .join("")}
               </td>
-            </tr>
+            </tr>`
+            }
           </table>
           <!--[if mso]>
           </td></tr></table>
@@ -169,8 +168,7 @@ export function renderConsumptionAlertEmail(input: ConsumptionAlertEmailInput): 
         ({ meter, previous, current, consumption }) =>
           `${formatMeterTypeLabel(meter)}, skaitītājs ${meter.number}: iepriekšējais ${formatReading(previous)}, iesniegtais ${formatReading(current)}, ${consumption < 0 ? "starpība" : "patēriņš"} ${formatReading(consumption)} m³`,
       ),
-      "",
-      ...CLOSING[kind],
+      ...(CLOSING[kind].length > 0 ? ["", ...CLOSING[kind]] : []),
     ].join("\n"),
     html: emailHtml(input, subject),
   };

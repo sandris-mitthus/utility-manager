@@ -541,8 +541,8 @@ export function AdminEmailTab({
           </div>
         </div>
         <p className="mt-2 text-sm text-zinc-500">
-          Ielikti ir e-pasti, no kuriem rādījumi ir saglabāti. Ja rādījumos avots ir web, šis
-          e-pasts nav bijis avots.
+          Rāda tikai aktuālā mēneša e-pastus. Ielikti ir e-pasti, no kuriem rādījumi ir
+          saglabāti. Ja rādījumos avots ir web, šis e-pasts nav bijis avots.
         </p>
         {reviewCount > 0 ? (
           <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 ring-1 ring-amber-200">

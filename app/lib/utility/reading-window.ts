@@ -30,6 +30,55 @@ export function getReadingMonthKey(now = new Date()): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
+function rigaOffsetMs(utcMs: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: READING_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(utcMs));
+  const read = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const asUtc = Date.UTC(
+    read("year"),
+    read("month") - 1,
+    read("day"),
+    read("hour"),
+    read("minute"),
+    read("second"),
+  );
+  return asUtc - utcMs;
+}
+
+/** Rīgas mēneša sākums un nākamā mēneša sākums, ISO UTC. */
+export function readingMonthRange(monthKey: string): { startIso: string; endIso: string } {
+  const [yearText, monthText] = monthKey.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const startGuess = Date.UTC(year, month - 1, 1);
+  const endGuess = Date.UTC(month === 12 ? year + 1 : year, month === 12 ? 0 : month, 1);
+  return {
+    startIso: new Date(startGuess - rigaOffsetMs(startGuess)).toISOString(),
+    endIso: new Date(endGuess - rigaOffsetMs(endGuess)).toISOString(),
+  };
+}
+
+export function isInReadingMonth(iso: string | null | undefined, monthKey: string): boolean {
+  if (!iso) {
+    return false;
+  }
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) {
+    return false;
+  }
+  const { startIso, endIso } = readingMonthRange(monthKey);
+  return time >= Date.parse(startIso) && time < Date.parse(endIso);
+}
+
 export function normalizeReadingWindowDays(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;

@@ -95,6 +95,8 @@ export type AdminContactSettings = PublicContactSettings & {
   consumptionEmailLowerSince: string | null;
   consumptionEmailLastRunAt: string | null;
   consumptionEmailLastError: string;
+  consumptionEmailBatchSize: number;
+  consumptionEmailIntervalMinutes: number;
 };
 
 export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
@@ -116,6 +118,8 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   consumptionEmailPrivateEnabled?: boolean;
   consumptionEmailBusinessEnabled?: boolean;
   consumptionEmailLowerEnabled?: boolean;
+  consumptionEmailBatchSize?: number;
+  consumptionEmailIntervalMinutes?: number;
   appName?: string;
   publicSiteUrl?: string;
 };
