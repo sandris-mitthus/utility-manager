@@ -19,6 +19,7 @@ import {
   groupMetersForReadingForm,
   METER_TYPE_LABELS,
   parseReadingInput,
+  resolveImpliedThousandthsReading,
   roundReading,
   sanitizeReadingInput,
   type ReadingFormTypeGroup,
@@ -256,7 +257,9 @@ export function MeterReadingForm({
   const parsedValues = useMemo(() => {
     const result: Record<string, number | null> = {};
     for (const meter of meters) {
-      result[meter.id] = parseReadingInput(values[meter.id] ?? "");
+      const parsed = parseReadingInput(values[meter.id] ?? "");
+      result[meter.id] =
+        parsed === null ? null : resolveImpliedThousandthsReading(parsed, meter.previousReading);
     }
     return result;
   }, [meters, values]);

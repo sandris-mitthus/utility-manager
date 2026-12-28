@@ -13,17 +13,20 @@ import {
   statusBadgeClassName,
   tableClassName,
 } from "@/app/components/ui/form-styles";
+import { IconInput } from "@/app/components/ui/icon-input";
 import {
   IconAngleLeft,
+  IconCheck,
   IconDownload,
+  IconHash,
   IconHome,
   IconSend,
   IconSpinner,
+  IconUsers,
 } from "@/app/components/ui/icons";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import {
-  calculateConsumption,
   formatMonthLabel,
   formatMonthNameNominative,
   formatReading,
@@ -32,18 +35,26 @@ import {
   METER_TYPE_LABELS,
 } from "@/app/lib/utility/helpers";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
-import { downloadReadingsCsv } from "@/app/lib/utility/readings-csv";
+import { downloadReadingsFile } from "@/app/lib/utility/readings-csv";
 import {
   readingSourceLabel,
   submissionSourceSummary,
 } from "@/app/lib/utility/reading-source";
 import {
   ADMIN_SUBMISSION_PAGE_SIZE,
+  ADMIN_SUBMISSION_SEARCH_DEBOUNCE_MS,
+  ADMIN_SUBMISSION_SEARCH_MAX_LENGTH,
+  meterPreviousMonthReading,
+  meterReadingIsLower,
+  meterSubmissionConsumption,
+  submissionRowHasHighConsumption,
+  submissionRowHasLowerReading,
   type AdminSubmissionBoardRow,
   type AdminSubmissionBoardSummary,
   type AdminSubmissionBoardView,
   type AdminSubmissionGroup,
   type AdminSubmissionGroupPage,
+  type AdminSubmissionHighlightFilter,
 } from "@/app/lib/utility/submission-board";
 
 type FeedbackState = {
@@ -89,8 +100,9 @@ export function AdminSubmissionsTab({
   initialMonth?: string;
   initialBoard?: AdminSubmissionBoardView;
 }) {
-  const { csrfToken, state } = useAdminData();
+  const { csrfToken, state, reloadSettings } = useAdminData();
   const canSendReport = Boolean(state.settings.readingsReportEmail.trim());
+  const consumptionAlertM3 = state.settings.highConsumptionAlertM3 ?? 0;
   const currentMonth = getCurrentMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(initialMonth ?? currentMonth);
   const [pendingAction, setPendingAction] = useState<"csv" | "send" | null>(null);
@@ -123,7 +135,18 @@ export function AdminSubmissionsTab({
       : EMPTY_GROUP,
   );
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [listFilter, setListFilter] = useState<AdminSubmissionGroup>("submitted");
+  const [highlightFilter, setHighlightFilter] = useState<AdminSubmissionHighlightFilter>("all");
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const loadingMoreRef = useRef({ submitted: false, pending: false });
+  const searchRequestIdRef = useRef(0);
+  const searchingRef = useRef(false);
+  const appliedQueryRef = useRef({ submitted: "", pending: "" });
+  const appliedHighlightRef = useRef<AdminSubmissionHighlightFilter>("all");
+  const highlightFilterRef = useRef<AdminSubmissionHighlightFilter>("all");
+  const debouncedQueryRef = useRef("");
   const [useServerBoard, setUseServerBoard] = useState(Boolean(initialBoard && initialMonth));
   const previousMonthKey = shiftMonthKey(selectedMonth, -1);
   const previousMonthLabel = formatMonthNameNominative(previousMonthKey);
@@ -134,6 +157,7 @@ export function AdminSubmissionsTab({
   const meterCount = boardReady ? summary.meterCount : 0;
   const clientCount = boardReady ? summary.clientCount : 0;
   const submittedClientCount = boardReady ? summary.submittedClientCount : 0;
+  const pendingClientCount = boardReady ? summary.pendingClientCount : 0;
 
   const loadMoreGroup = useCallback(
     async (group: AdminSubmissionGroup) => {
@@ -142,11 +166,13 @@ export function AdminSubmissionsTab({
       }
 
       const current = group === "submitted" ? submittedGroup : pendingGroup;
-      if (current.rows.length >= current.total) {
+      if (current.rows.length >= current.total || searchingRef.current) {
         return;
       }
 
       const setGroup = group === "submitted" ? setSubmittedGroup : setPendingGroup;
+      const requestId = searchRequestIdRef.current;
+      const search = appliedQueryRef.current[group];
       loadingMoreRef.current[group] = true;
       setGroup((value) => ({ ...value, loadingMore: true }));
 
@@ -157,8 +183,18 @@ export function AdminSubmissionsTab({
           offset: String(current.rows.length),
           limit: String(ADMIN_SUBMISSION_PAGE_SIZE),
         });
+        if (search) {
+          params.set("q", search);
+        }
+        if (group === "submitted" && highlightFilter !== "all") {
+          params.set("highlight", highlightFilter);
+        }
         const response = await fetch(`/api/admin/submissions?${params.toString()}`);
         const json = (await response.json()) as SubmissionGroupResponse;
+
+        if (searchRequestIdRef.current !== requestId) {
+          return;
+        }
 
         if (!response.ok || !json.success || !json.data) {
           setFeedback({
@@ -179,16 +215,94 @@ export function AdminSubmissionsTab({
           };
         });
       } catch {
+        if (searchRequestIdRef.current !== requestId) {
+          return;
+        }
         setFeedback({
           message: "Neizdevās ielādēt nākamos ierakstus.",
           variant: "error",
         });
         setGroup((value) => ({ ...value, loadingMore: false }));
       } finally {
-        loadingMoreRef.current[group] = false;
+        if (searchRequestIdRef.current === requestId) {
+          loadingMoreRef.current[group] = false;
+        }
       }
     },
-    [pendingGroup, selectedMonth, submittedGroup],
+    [highlightFilter, pendingGroup, selectedMonth, submittedGroup],
+  );
+
+  const reloadGroup = useCallback(
+    async (
+      group: AdminSubmissionGroup,
+      search: string,
+      highlight: AdminSubmissionHighlightFilter = "all",
+    ) => {
+      const requestId = searchRequestIdRef.current + 1;
+      searchRequestIdRef.current = requestId;
+      const setGroup = group === "submitted" ? setSubmittedGroup : setPendingGroup;
+      searchingRef.current = true;
+      loadingMoreRef.current[group] = false;
+      setSearching(true);
+
+      try {
+        const params = new URLSearchParams({
+          month: selectedMonth,
+          group,
+          offset: "0",
+          limit: String(ADMIN_SUBMISSION_PAGE_SIZE),
+        });
+        if (search) {
+          params.set("q", search);
+        }
+        if (group === "submitted" && highlight !== "all") {
+          params.set("highlight", highlight);
+        }
+
+        const response = await fetch(`/api/admin/submissions?${params.toString()}`);
+        const json = (await response.json()) as SubmissionGroupResponse;
+
+        if (searchRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        if (!response.ok || !json.success || !json.data) {
+          setFeedback({
+            message: json.message || "Neizdevās meklēt rādījumus.",
+            variant: "error",
+          });
+          return;
+        }
+
+        setGroup({
+          rows: json.data.rows,
+          total: json.data.total,
+          loadingMore: false,
+        });
+        if (json.data.summary) {
+          setSummary(json.data.summary);
+        }
+        appliedQueryRef.current[group] = search;
+        if (group === "submitted") {
+          appliedHighlightRef.current = highlight;
+        }
+        loadingMoreRef.current[group] = false;
+      } catch {
+        if (searchRequestIdRef.current !== requestId) {
+          return;
+        }
+        setFeedback({
+          message: "Neizdevās meklēt rādījumus.",
+          variant: "error",
+        });
+      } finally {
+        if (searchRequestIdRef.current === requestId) {
+          searchingRef.current = false;
+          setSearching(false);
+        }
+      }
+    },
+    [selectedMonth],
   );
 
   const loadMoreSubmitted = useCallback(() => {
@@ -199,16 +313,64 @@ export function AdminSubmissionsTab({
   }, [loadMoreGroup]);
 
   useEffect(() => {
+    void reloadSettings();
+  }, [reloadSettings]);
+
+  useEffect(() => {
+    highlightFilterRef.current = highlightFilter;
+  }, [highlightFilter]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      const nextQuery = query.trim();
+      debouncedQueryRef.current = nextQuery;
+      setDebouncedQuery(nextQuery);
+    }, ADMIN_SUBMISSION_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [query]);
+
+  useEffect(() => {
+    if (!boardReady) {
+      return;
+    }
+
+    const highlight = listFilter === "submitted" ? highlightFilter : "all";
+    if (
+      appliedQueryRef.current[listFilter] === debouncedQuery &&
+      (listFilter !== "submitted" || appliedHighlightRef.current === highlight)
+    ) {
+      return;
+    }
+
+    const handle = window.setTimeout(() => {
+      void reloadGroup(listFilter, debouncedQuery, highlight);
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [boardReady, debouncedQuery, highlightFilter, listFilter, reloadGroup]);
+
+  useEffect(() => {
     if (useServerBoard && selectedMonth === initialMonth) {
       return;
     }
 
     let ignore = false;
     const month = selectedMonth;
+    const search = debouncedQueryRef.current;
+    const highlight = highlightFilterRef.current;
+    searchRequestIdRef.current += 1;
+    searchingRef.current = false;
+    const params = new URLSearchParams({
+      month,
+      limit: String(ADMIN_SUBMISSION_PAGE_SIZE),
+    });
+    if (search) {
+      params.set("q", search);
+    }
+    if (highlight !== "all") {
+      params.set("highlight", highlight);
+    }
 
-    void fetch(
-      `/api/admin/submissions?month=${encodeURIComponent(month)}&limit=${ADMIN_SUBMISSION_PAGE_SIZE}`,
-    )
+    void fetch(`/api/admin/submissions?${params.toString()}`)
       .then(async (response) => {
         const json = (await response.json()) as SubmissionBoardResponse;
         return { response, json };
@@ -243,6 +405,9 @@ export function AdminSubmissionsTab({
           loadingMore: false,
         });
         loadingMoreRef.current = { submitted: false, pending: false };
+        appliedQueryRef.current = { submitted: search, pending: search };
+        appliedHighlightRef.current = highlight;
+        setSearching(false);
       })
       .catch(() => {
         if (ignore) {
@@ -303,7 +468,7 @@ export function AdminSubmissionsTab({
   async function handleDownloadCsv() {
     await runPendingAction("csv", setPendingAction, async () => {
       const response = await fetch(
-        `/api/admin/submissions/csv?month=${encodeURIComponent(selectedMonth)}`,
+        `/api/admin/submissions/csv?month=${encodeURIComponent(selectedMonth)}&format=xlsx`,
       );
 
       if (!response.ok) {
@@ -315,8 +480,8 @@ export function AdminSubmissionsTab({
         return;
       }
 
-      const csv = await response.text();
-      downloadReadingsCsv(`radijumi-${selectedMonth}.csv`, csv.replace(/^\uFEFF/, ""));
+      const file = await response.blob();
+      downloadReadingsFile(`radijumi-${selectedMonth}.xlsx`, file);
     });
   }
 
@@ -461,28 +626,139 @@ export function AdminSubmissionsTab({
         </section>
       ) : (
         <>
-          <SubmissionGroup
-            title="Iesnieguši"
-            emptyText="Šim mēnesim vēl nav iesniegumu."
-            rows={submittedGroup.rows}
-            total={submittedGroup.total}
-            loadingMore={submittedGroup.loadingMore}
-            onLoadMore={loadMoreSubmitted}
-          />
+          <div className="space-y-3">
+            <div
+              className="inline-flex rounded-full bg-zinc-100 p-1"
+              role="group"
+              aria-label="Rādījumu saraksts"
+            >
+              <button
+                type="button"
+                aria-pressed={listFilter === "submitted"}
+                className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                  listFilter === "submitted"
+                    ? "bg-white text-zinc-900 shadow-sm"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+                onClick={() => setListFilter("submitted")}
+              >
+                <IconCheck className="size-4" />
+                Iesnieguši
+                <span className="text-xs text-zinc-500">{submittedClientCount}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={listFilter === "pending"}
+                className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                  listFilter === "pending"
+                    ? "bg-white text-zinc-900 shadow-sm"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+                onClick={() => setListFilter("pending")}
+              >
+                <IconUsers className="size-4" />
+                Nav iesnieguši
+                <span className="text-xs text-zinc-500">{pendingClientCount}</span>
+              </button>
+            </div>
 
-          <SubmissionGroup
-            title="Nav iesnieguši"
-            emptyText="Visi klienti ir iesnieguši rādījumus."
-            rows={pendingGroup.rows}
-            total={pendingGroup.total}
-            loadingMore={pendingGroup.loadingMore}
-            onLoadMore={loadMorePending}
-          />
+            <IconInput
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Meklēt pēc klienta numura, skaitītāja, adreses vai vārda"
+              icon={<IconHash className="size-4" />}
+              aria-label="Meklēt rādījumu sarakstā"
+              maxLength={ADMIN_SUBMISSION_SEARCH_MAX_LENGTH}
+            />
+
+            {listFilter === "submitted" ? (
+              <div
+                className="inline-flex rounded-full bg-zinc-100 p-1"
+                role="group"
+                aria-label="Iesniegto rādījumu filtrs"
+              >
+                {(
+                  [
+                    ["all", "Visi"],
+                    ["high", "Pārsniegtie"],
+                    ["lower", "Mazāks kā iepriekšējais"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={highlightFilter === value}
+                    className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                      highlightFilter === value
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                    onClick={() => setHighlightFilter(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {listFilter === "submitted" ? (
+            <SubmissionGroup
+              title="Iesnieguši"
+              emptyText={
+                highlightFilter === "high"
+                  ? debouncedQuery
+                    ? "Nav pārsniegto rādījumu, kas atbilst meklēšanai."
+                    : "Nav pārsniegto rādījumu."
+                  : highlightFilter === "lower"
+                    ? debouncedQuery
+                      ? "Nav mazāku rādījumu, kas atbilst meklēšanai."
+                      : "Nav rādījumu, kas ir mazāki par iepriekšējo."
+                    : debouncedQuery
+                      ? "Nav iesniegušo klientu, kas atbilst meklēšanai."
+                      : "Šim mēnesim vēl nav iesniegumu."
+              }
+              rows={submittedGroup.rows}
+              total={submittedGroup.total}
+              loadingMore={submittedGroup.loadingMore}
+              searching={searching}
+              consumptionAlertM3={consumptionAlertM3}
+              onLoadMore={loadMoreSubmitted}
+            />
+          ) : (
+            <SubmissionGroup
+              title="Nav iesnieguši"
+              emptyText={
+                debouncedQuery
+                  ? "Nav neiesniegušo klientu, kas atbilst meklēšanai."
+                  : "Visi klienti ir iesnieguši rādījumus."
+              }
+              rows={pendingGroup.rows}
+              total={pendingGroup.total}
+              loadingMore={pendingGroup.loadingMore}
+              searching={searching}
+              consumptionAlertM3={consumptionAlertM3}
+              onLoadMore={loadMorePending}
+            />
+          )}
         </>
       )}
     </div>
     </>
   );
+}
+
+function meterSubmissionDelta(
+  row: AdminSubmissionBoardRow,
+  meter: AdminSubmissionBoardRow["meters"][number],
+): number | null {
+  const submittedReading = row.submission?.readings[meter.id];
+  const previousReading = meterPreviousMonthReading(row, meter);
+  if (submittedReading === undefined || previousReading === undefined) {
+    return null;
+  }
+
+  return submittedReading - previousReading;
 }
 
 function SubmissionGroup({
@@ -491,6 +767,8 @@ function SubmissionGroup({
   rows,
   total,
   loadingMore,
+  searching,
+  consumptionAlertM3,
   onLoadMore,
 }: {
   title: string;
@@ -498,6 +776,8 @@ function SubmissionGroup({
   rows: AdminSubmissionBoardRow[];
   total: number;
   loadingMore: boolean;
+  searching: boolean;
+  consumptionAlertM3: number;
   onLoadMore: () => void;
 }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -505,7 +785,7 @@ function SubmissionGroup({
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasMore || loadingMore) {
+    if (!node || !hasMore || loadingMore || searching) {
       return;
     }
 
@@ -519,7 +799,7 @@ function SubmissionGroup({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loadingMore, onLoadMore, rows.length]);
+  }, [hasMore, loadingMore, onLoadMore, rows.length, searching]);
 
   return (
     <section className={cardClassName}>
@@ -530,6 +810,7 @@ function SubmissionGroup({
         <>
           <p className="mt-1 text-sm text-zinc-500">
             Rāda {rows.length} no {total}
+            {searching ? " · Meklē..." : ""}
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className={tableClassName}>
@@ -544,7 +825,16 @@ function SubmissionGroup({
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {rows.map((row) => (
-                  <tr key={row.client.id} className="align-top text-zinc-800">
+                  <tr
+                    key={row.client.id}
+                    className={`align-top text-zinc-800 ${
+                      submissionRowHasHighConsumption(row, consumptionAlertM3)
+                        ? "bg-red-100"
+                        : submissionRowHasLowerReading(row)
+                          ? "bg-yellow-100"
+                          : ""
+                    }`}
+                  >
                     <td className="px-3 py-3">
                       {row.client.name ? (
                         <span className="block font-medium text-zinc-900">{row.client.name}</span>
@@ -582,31 +872,56 @@ function SubmissionGroup({
                       <ul className="space-y-2">
                         {row.meters.map((meter) => {
                           const submittedReading = row.submission?.readings[meter.id];
-                          const baselineReading =
-                            row.submission?.previousReadings?.[meter.id] ?? meter.baselineReading;
-                          const consumption =
-                            submittedReading === undefined || baselineReading === undefined
-                              ? null
-                              : calculateConsumption(baselineReading, submittedReading);
+                          const previousReading = meterPreviousMonthReading(row, meter);
+                          const previousReadingLabel =
+                            previousReading !== undefined ? formatReading(previousReading) : "—";
+                          const consumption = meterSubmissionConsumption(row, meter);
+                          const delta = meterSubmissionDelta(row, meter);
+                          const sourceLabel = readingSourceLabel(
+                            row.submission?.sources?.[meter.id],
+                          );
+                          const highConsumption =
+                            consumptionAlertM3 > 0 &&
+                            consumption !== null &&
+                            consumption > consumptionAlertM3;
+                          const lowerReading = meterReadingIsLower(row, meter);
 
                           return (
-                            <li key={meter.id} className="text-xs">
-                              <span className="font-medium text-zinc-900">
+                            <li
+                              key={meter.id}
+                              className={`rounded px-1 text-xs ${
+                                highConsumption
+                                  ? "font-medium text-red-700"
+                                  : lowerReading
+                                    ? "bg-yellow-100 font-medium text-yellow-900"
+                                    : ""
+                              }`}
+                            >
+                              <span
+                                className={`font-medium ${
+                                  highConsumption ? "text-red-700" : "text-zinc-900"
+                                }`}
+                              >
                                 {meter.number}
-                              </span>{" "}
-                              · {METER_TYPE_LABELS[meter.type]}
+                              </span>
+                              {" · "}
+                              {METER_TYPE_LABELS[meter.type]}
                               {submittedReading !== undefined ? (
                                 <>
-                                  {" "}
-                                  · rādījums {formatReading(submittedReading)} · patēriņš{" "}
-                                  {consumption !== null ? `${formatReading(consumption)} m³` : "— m³"}
-                                  {readingSourceLabel(row.submission?.sources?.[meter.id])
-                                    ? ` · ${readingSourceLabel(row.submission?.sources?.[meter.id])}`
-                                    : ""}
+                                  {" - "}
+                                  {formatReading(submittedReading)} ({previousReadingLabel})
+                                  {" - "}
+                                  {delta !== null
+                                    ? `${formatReading(delta)} m³`
+                                    : "— m³"}
+                                  {sourceLabel ? ` - ${sourceLabel}` : ""}
                                 </>
-                              ) : row.partial ? (
-                                <> · nav iesniegts</>
-                              ) : null}
+                              ) : (
+                                <>
+                                  {" - "}({previousReadingLabel})
+                                  {row.partial ? " - nav iesniegts" : ""}
+                                </>
+                              )}
                             </li>
                           );
                         })}

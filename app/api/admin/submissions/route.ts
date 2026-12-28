@@ -5,7 +5,9 @@ import { loadAdminSubmissionBoardView } from "@/app/lib/utility/repository";
 import {
   ADMIN_SUBMISSION_PAGE_SIZE,
   ADMIN_SUBMISSION_PAGE_SIZE_MAX,
+  ADMIN_SUBMISSION_SEARCH_MAX_LENGTH,
   type AdminSubmissionGroup,
+  type AdminSubmissionHighlightFilter,
 } from "@/app/lib/utility/submission-board";
 
 function parseMonth(value: string | null): string {
@@ -14,6 +16,16 @@ function parseMonth(value: string | null): string {
     return month;
   }
   return getCurrentMonthKey();
+}
+
+function parseHighlight(value: string | null): AdminSubmissionHighlightFilter | null {
+  if (value === null || value === "" || value === "all") {
+    return "all";
+  }
+  if (value === "high" || value === "lower") {
+    return value;
+  }
+  return null;
 }
 
 function parseGroup(value: string | null): AdminSubmissionGroup | null | undefined {
@@ -43,6 +55,7 @@ export async function GET(request: NextRequest) {
   }
 
   const group = parseGroup(request.nextUrl.searchParams.get("group"));
+  const highlight = parseHighlight(request.nextUrl.searchParams.get("highlight"));
   const offset = parseNonNegativeInt(request.nextUrl.searchParams.get("offset"), 0);
   const limit = parseNonNegativeInt(
     request.nextUrl.searchParams.get("limit"),
@@ -51,6 +64,7 @@ export async function GET(request: NextRequest) {
 
   if (
     group === null ||
+    highlight === null ||
     offset === null ||
     limit === null ||
     offset > 100_000 ||
@@ -64,6 +78,14 @@ export async function GET(request: NextRequest) {
   }
 
   const month = parseMonth(request.nextUrl.searchParams.get("month"));
+  const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+
+  if (query.length > ADMIN_SUBMISSION_SEARCH_MAX_LENGTH) {
+    return Response.json(
+      { success: false, message: "Nederīgi rādījumu saraksta parametri." },
+      { status: 400 },
+    );
+  }
 
   try {
     const board = await loadAdminSubmissionBoardView({
@@ -71,6 +93,8 @@ export async function GET(request: NextRequest) {
       group: group ?? undefined,
       offset,
       limit,
+      query,
+      highlight,
     });
 
     if (group) {

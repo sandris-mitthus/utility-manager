@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead } from "@/app/lib/auth/require-admin-mutation";
 import { getCurrentMonthKey } from "@/app/lib/utility/helpers";
-import { loadAdminReadingsCsv } from "@/app/lib/utility/repository";
+import { loadAdminReadingsCsv, loadAdminReadingsXlsx } from "@/app/lib/utility/repository";
 
 function parseMonth(value: string | null): string {
   const month = value?.trim() ?? "";
@@ -20,6 +20,17 @@ export async function GET(request: NextRequest) {
   const month = parseMonth(request.nextUrl.searchParams.get("month"));
 
   try {
+    if (request.nextUrl.searchParams.get("format") === "xlsx") {
+      const xlsx = await loadAdminReadingsXlsx(month);
+      return new Response(Buffer.from(xlsx), {
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "content-disposition": `attachment; filename="radijumi-${month}.xlsx"`,
+        },
+      });
+    }
+
     const csv = await loadAdminReadingsCsv(month);
     return new Response(`\uFEFF${csv}`, {
       headers: {

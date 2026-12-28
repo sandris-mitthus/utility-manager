@@ -82,6 +82,8 @@ export type AdminContactSettings = PublicContactSettings & {
   readingsReportLastSentAt: string | null;
   readingsReportLastSentMonth: string;
   readingsReportLastError: string;
+  /** 0 = rindas neatzīmēt. Citādi sarkanīgs fons, ja patēriņš ir lielāks. */
+  highConsumptionAlertM3: number;
 };
 
 export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
@@ -98,6 +100,7 @@ export type ContactSettingsUpdate = Partial<PublicContactSettings> & {
   readingsReportEmail?: string;
   readingsReportSendDay?: number | null;
   readingsReportSendTime?: string;
+  highConsumptionAlertM3?: number;
   appName?: string;
   publicSiteUrl?: string;
 };

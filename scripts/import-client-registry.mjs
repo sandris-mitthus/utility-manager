@@ -33,13 +33,20 @@ function getConnectionCandidates(env) {
 
   const projectRef = getProjectRef(url);
   const encodedPassword = encodeURIComponent(password);
-  const region = env.SUPABASE_DB_REGION || "eu-west-1";
-  const poolerHost = `aws-0-${region}.pooler.supabase.com`;
+  const region = env.SUPABASE_DB_REGION || "eu-central-1";
   const poolerUser = `postgres.${projectRef}`;
+  const hosts = [
+    `aws-1-${region}.pooler.supabase.com`,
+    `aws-0-${region}.pooler.supabase.com`,
+    `aws-1-eu-west-1.pooler.supabase.com`,
+    `aws-0-eu-west-1.pooler.supabase.com`,
+  ];
 
   return [
-    `postgresql://${poolerUser}:${encodedPassword}@${poolerHost}:5432/postgres`,
-    `postgresql://${poolerUser}:${encodedPassword}@${poolerHost}:6543/postgres`,
+    ...hosts.flatMap((host) => [
+      `postgresql://${poolerUser}:${encodedPassword}@${host}:5432/postgres`,
+      `postgresql://${poolerUser}:${encodedPassword}@${host}:6543/postgres`,
+    ]),
     `postgresql://postgres:${encodedPassword}@db.${projectRef}.supabase.co:5432/postgres`,
   ];
 }
@@ -183,9 +190,10 @@ async function connect() {
   throw lastError ?? new Error("Could not connect to the database");
 }
 
-const csvPath = process.argv[2];
+const replaceExisting = process.argv.includes("--replace");
+const csvPath = process.argv.slice(2).find((value) => value !== "--replace");
 if (!csvPath) {
-  console.error("Usage: node scripts/import-client-registry.mjs <csv-path>");
+  console.error("Usage: node scripts/import-client-registry.mjs [--replace] <csv-path>");
   process.exit(1);
 }
 
@@ -306,6 +314,12 @@ const db = await connect();
 
 try {
   await db.query("begin");
+
+  if (replaceExisting) {
+    await db.query("delete from public.readings_submissions");
+    await db.query("delete from public.meters");
+    await db.query("delete from public.clients");
+  }
 
   const clientIdByCode = new Map();
   for (const batch of chunk(clients, 400)) {

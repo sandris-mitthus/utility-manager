@@ -14,7 +14,7 @@ import {
   labelClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput } from "@/app/components/ui/icon-input";
-import { IconCalendar, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
+import { IconCalendar, IconGauge, IconLink, IconMessage, IconPhone, IconSave, IconSettings } from "@/app/components/ui/icons";
 import { readingWindowHint } from "@/app/lib/utility/reading-window";
 import type { AdminContactSettings } from "@/app/lib/utility/types";
 import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
@@ -47,6 +47,7 @@ function toDraft(settings: AdminContactSettings, appName: string, publicSiteUrl:
     phoneNumber: settings.phoneNumber,
     readingSubmissionTemplate: settings.readingSubmissionTemplate,
     readingWindowDays: settings.readingWindowDays,
+    highConsumptionAlertM3: settings.highConsumptionAlertM3 ?? 0,
   };
 }
 
@@ -80,6 +81,7 @@ export function AdminSettingsTab() {
         phoneNumber: draft.phoneNumber.trim(),
         readingSubmissionTemplate: draft.readingSubmissionTemplate.trim(),
         readingWindowDays: draft.readingWindowDays,
+        highConsumptionAlertM3: draft.highConsumptionAlertM3,
       });
 
       if (!result.ok) {
@@ -100,7 +102,8 @@ export function AdminSettingsTab() {
           <h2 className="text-base font-semibold text-zinc-900">Iestatījumi</h2>
           <p className="mt-1 text-sm text-zinc-500">
             Sistēmas nosaukums, publiskais domēns, rādījumu periods, tālruņi un kopējamais rādījumu
-            teksts. Jautājumi ir sadaļā FAQ. E-pasts un WhatsApp ir savās sadaļās.
+            teksts. Jautājumi ir sadaļā FAQ. WhatsApp ir savā sadaļā. E-pasta konts, atgādinājumi un
+            ievākšana ir šīs lapas apakšā.
           </p>
         </div>
 
@@ -175,6 +178,37 @@ export function AdminSettingsTab() {
             </div>
           }
         />
+
+        <div>
+          <label htmlFor="settings-high-consumption" className={labelClassName}>
+            Patēriņa brīdinājums, m³
+          </label>
+          <IconInput
+            id="settings-high-consumption"
+            type="number"
+            min={0}
+            max={999999.999}
+            step={0.001}
+            inputMode="decimal"
+            value={draft.highConsumptionAlertM3}
+            onChange={(event) => {
+              const next = Number(event.target.value.replace(",", "."));
+              setDraft({
+                ...draft,
+                highConsumptionAlertM3: Number.isFinite(next)
+                  ? Math.min(999999.999, Math.max(0, next))
+                  : 0,
+              });
+            }}
+            placeholder="0"
+            icon={<IconGauge className="size-4" />}
+            wrapperClassName="mt-1"
+          />
+          <p className="mt-1 text-xs text-zinc-500">
+            0 nozīmē neatzīmēt. Ja skaitītāja patēriņš ir lielāks par šo lielumu, e-pasta
+            vai rādījumu rinda ir sarkanīga.
+          </p>
+        </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>

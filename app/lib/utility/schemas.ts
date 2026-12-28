@@ -31,6 +31,7 @@ export const contactSettingsSchema = z
     readingsReportEmail: z.union([z.string().trim().email().max(320), z.literal("")]).optional(),
     readingsReportSendDay: z.union([z.number().int().min(1).max(31), z.null()]).optional(),
     readingsReportSendTime: z.union([z.string().regex(/^\d{2}:\d{2}$/), z.literal("")]).optional(),
+    highConsumptionAlertM3: z.number().min(0).max(999999.999).optional(),
     appName: z.string().trim().min(1).max(80).optional(),
     publicSiteUrl: z.string().trim().min(1).max(300).optional(),
   })

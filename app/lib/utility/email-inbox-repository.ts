@@ -143,7 +143,9 @@ export async function updateEmailFetchState(input: {
   }
 }
 
-export async function listEmailInboxMessages(limit = 50): Promise<EmailInboxMessage[]> {
+export const EMAIL_INBOX_LIST_LIMIT = 1000;
+
+export async function listEmailInboxMessages(limit = EMAIL_INBOX_LIST_LIMIT): Promise<EmailInboxMessage[]> {
   requireDb();
   const supabase = createAdminClient();
   const { data, error } = await supabase
@@ -157,6 +159,22 @@ export async function listEmailInboxMessages(limit = 50): Promise<EmailInboxMess
   }
 
   return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
+export async function getEmailInboxMessage(id: string): Promise<EmailInboxMessage | null> {
+  requireDb();
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("email_inbox_messages")
+    .select(INBOX_SELECT_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data ? mapInboxRow(data as InboxRow) : null;
 }
 
 async function updateParsedInboxRow(
@@ -185,7 +203,7 @@ export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise
     .from("email_inbox_messages")
     .select("id, subject, body_text, parsed")
     .order("fetched_at", { ascending: false })
-    .limit(100);
+    .limit(Math.max(batchSize, EMAIL_INBOX_LIST_LIMIT));
 
   if (error) {
     throw new Error(error.message);

@@ -30,6 +30,7 @@ type AdminDataContextValue = {
   csrfToken: string;
   state: UtilityState;
   reloadState: (month?: string) => Promise<void>;
+  reloadSettings: () => Promise<void>;
   updateSettings: (
     settings: ContactSettingsUpdate,
   ) => Promise<
@@ -228,6 +229,22 @@ export function AdminDataProvider({
     }
   }, [mutationHeaders]);
 
+  const reloadSettings = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/settings", { cache: "no-store" });
+      const json = (await response.json()) as {
+        success?: boolean;
+        data?: AdminContactSettings;
+      };
+
+      if (response.ok && json.success && json.data) {
+        setState((current) => ({ ...current, settings: json.data as AdminContactSettings }));
+      }
+    } catch {
+      // Rādījumu izcelšana paliek pie pēdējiem ielādētajiem iestatījumiem.
+    }
+  }, []);
+
   const updateSettings = useCallback(async (settings: ContactSettingsUpdate) => {
     const response = await fetch("/api/admin/settings", {
       method: "PATCH",
@@ -239,6 +256,7 @@ export function AdminDataProvider({
         phoneNumber: settings.phoneNumber,
         readingSubmissionTemplate: settings.readingSubmissionTemplate,
         readingWindowDays: settings.readingWindowDays,
+        highConsumptionAlertM3: settings.highConsumptionAlertM3,
         imapHost: settings.imapHost,
         emailPassword: settings.emailPassword,
         whatsappMode: settings.whatsappMode,
@@ -415,6 +433,7 @@ export function AdminDataProvider({
       csrfToken,
       state,
       reloadState,
+      reloadSettings,
       updateSettings,
       sendWhatsappTestMessage,
       saveClient,
@@ -430,6 +449,7 @@ export function AdminDataProvider({
       csrfToken,
       state,
       reloadState,
+      reloadSettings,
       updateSettings,
       sendWhatsappTestMessage,
       saveClient,

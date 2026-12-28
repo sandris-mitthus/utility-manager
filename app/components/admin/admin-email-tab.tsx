@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
 import {
   FeedbackToast,
@@ -15,13 +15,14 @@ import {
   tableClassName,
 } from "@/app/components/ui/form-styles";
 import { IconInput, PasswordInput } from "@/app/components/ui/icon-input";
-import { IconCopy, IconLink, IconMail, IconRefresh, IconSave, IconTrash } from "@/app/components/ui/icons";
+import { IconCheck, IconCopy, IconEye, IconHash, IconLink, IconMail, IconRefresh, IconSave, IconSpinner, IconTrash } from "@/app/components/ui/icons";
 import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
+import { EmailBodySideModal } from "@/app/components/admin/email-body-side-modal";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { publicSitePath } from "@/app/lib/settings/types";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
-import { findClientByLookup, formatMonthLabel, formatReading } from "@/app/lib/utility/helpers";
+import { findClientForParsedEmail, formatMonthLabel, formatReading } from "@/app/lib/utility/helpers";
 import {
   enrichParsedEmailWithClientMeters,
   formatMatchedReadingSummary,
@@ -72,38 +73,103 @@ const PARSE_STATUS_LABELS: Record<EmailInboxMessage["parseStatus"], string> = {
   pending: "Gaida",
 };
 
+type InboxImportFilter = "pending" | "imported";
+
+type EmailInboxRow = {
+  message: EmailInboxMessage;
+  matchedClient: ReturnType<typeof findClientForParsedEmail>;
+  enriched: ReturnType<typeof enrichParsedEmailWithClientMeters>;
+};
+
+function textIncludesQuery(value: string | null | undefined, query: string): boolean {
+  return Boolean(value?.toLowerCase().includes(query));
+}
+
+function meterNumberMatchesQuery(value: string | null | undefined, query: string): boolean {
+  const meterNumber = value?.toLowerCase() ?? "";
+  if (!meterNumber) {
+    return false;
+  }
+
+  return (
+    meterNumber === query ||
+    meterNumber.startsWith(query) ||
+    meterNumber.endsWith(query) ||
+    (query.length >= 8 && meterNumber.includes(query))
+  );
+}
+
+function emailNeedsReview(message: EmailInboxMessage): boolean {
+  return (
+    !message.submissionImportedAt &&
+    message.parsed.readings.length === 0 &&
+    Boolean(message.bodyText.trim())
+  );
+}
+
+function emailInboxRowMatchesQuery(row: EmailInboxRow, query: string): boolean {
+  if (
+    textIncludesQuery(row.message.subject, query) ||
+    textIncludesQuery(row.message.fromAddress, query) ||
+    textIncludesQuery(row.message.bodyText, query) ||
+    textIncludesQuery(row.message.parsed.clientNumber, query) ||
+    textIncludesQuery(row.message.parsed.addressHint, query) ||
+    textIncludesQuery(row.matchedClient?.clientNumber, query) ||
+    textIncludesQuery(row.matchedClient?.name, query) ||
+    textIncludesQuery(row.matchedClient?.address, query)
+  ) {
+    return true;
+  }
+
+  return (
+    row.message.parsed.readings.some((reading) => meterNumberMatchesQuery(reading.meterNumber, query)) ||
+    row.enriched.matchedReadings.some((match) => meterNumberMatchesQuery(match.meterNumber, query))
+  );
+}
+
 type AdminEmailTabProps = {
   initialInbox: {
     messages: EmailInboxMessage[];
     fetchState: EmailFetchState;
   } | null;
+  showInbox?: boolean;
+  showSettings?: boolean;
 };
 
-export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProps>) {
+export function AdminEmailTab({
+  initialInbox = null,
+  showInbox = true,
+  showSettings = true,
+}: Partial<AdminEmailTabProps>) {
   const { state, reloadState, csrfToken, updateSettings } = useAdminData();
   const [messages, setMessages] = useState<EmailInboxMessage[]>(initialInbox?.messages ?? []);
   const [fetchState, setFetchState] = useState<EmailFetchState | null>(
     initialInbox?.fetchState ?? null,
   );
   const [pendingAction, setPendingAction] = useState<
-    "load" | "fetch" | "import" | "reparse" | "delete" | "save" | null
+    "load" | "fetch" | "import" | "import-one" | "reparse" | "delete" | "save" | null
   >(null);
+  const [importingMessageId, setImportingMessageId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState(state.settings.email);
   const [imapHostDraft, setImapHostDraft] = useState(state.settings.imapHost);
   const [emailPasswordDraft, setEmailPasswordDraft] = useState("");
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<EmailInboxMessage | null>(null);
+  const [messageToView, setMessageToView] = useState<EmailInboxMessage | null>(null);
+  const [importFilter, setImportFilter] = useState<InboxImportFilter>("pending");
+  const [query, setQuery] = useState("");
   const [cronAuthorization, setCronAuthorization] = useState("");
   const cronUrl = publicSitePath(state.publicSiteUrl, "/api/cron/fetch-emails");
-  const requestedInitialLoadRef = useRef(Boolean(initialInbox));
 
   const inboxConfigured = state.settings.emailInboxConfigured;
 
   const rows = useMemo(() => {
     return messages.map((message) => {
-      const lookupQuery = message.parsed.clientNumber || message.parsed.addressHint || "";
-      const matchedClient = lookupQuery ? findClientByLookup(state.clients, lookupQuery) : null;
+      const matchedClient =
+        findClientForParsedEmail(state.clients, message.parsed) ??
+        (message.submissionClientId
+          ? (state.clients.find((client) => client.id === message.submissionClientId) ?? null)
+          : null);
       const enriched = enrichParsedEmailWithClientMeters(
         message.parsed,
         matchedClient,
@@ -117,6 +183,21 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
       };
     });
   }, [messages, state.clients, state.meters]);
+
+  const importedCount = rows.filter((row) => row.message.submissionImportedAt).length;
+  const pendingCount = rows.length - importedCount;
+  const reviewCount = rows.filter((row) => emailNeedsReview(row.message)).length;
+  const normalizedQuery = query.trim().toLowerCase();
+  const searchedRows = normalizedQuery
+    ? rows.filter((row) => emailInboxRowMatchesQuery(row, normalizedQuery))
+    : rows;
+  const visibleRows = searchedRows.filter((row) =>
+    normalizedQuery
+      ? true
+      : importFilter === "imported"
+        ? Boolean(row.message.submissionImportedAt)
+        : !row.message.submissionImportedAt,
+  );
 
   const applyInboxResponse = useCallback(async (json: InboxResponse) => {
     if (!json.data) {
@@ -135,12 +216,11 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
   }, [reloadState]);
 
   useEffect(() => {
-    if (requestedInitialLoadRef.current || fetchState) {
+    if (initialInbox || fetchState) {
       return;
     }
 
     let ignore = false;
-    requestedInitialLoadRef.current = true;
     void runPendingAction("load", setPendingAction, async () => {
       const response = await fetch("/api/admin/email/inbox", {
         headers: adminMutationHeaders(csrfToken),
@@ -165,7 +245,7 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
     return () => {
       ignore = true;
     };
-  }, [applyInboxResponse, csrfToken, fetchState]);
+  }, [applyInboxResponse, csrfToken, fetchState, initialInbox]);
 
   async function copyText(value: string, message: string) {
     try {
@@ -280,6 +360,47 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
     }
   }
 
+  async function handleImportOne(message: EmailInboxMessage) {
+    if (message.submissionImportedAt || pendingAction !== null) {
+      return;
+    }
+
+    setImportingMessageId(message.id);
+    let imported = false;
+
+    await runPendingAction("import-one", setPendingAction, async () => {
+      const response = await fetch(
+        `/api/admin/email/inbox?action=import-one&id=${encodeURIComponent(message.id)}`,
+        {
+          method: "POST",
+          headers: adminMutationHeaders(csrfToken),
+        },
+      );
+      const json = (await response.json()) as InboxResponse;
+
+      if (!response.ok || !json.success || !json.data) {
+        if (json.data) {
+          await applyInboxResponse(json);
+        }
+        setFeedback({
+          message: json.message || "Neizdevās pievienot rādījumus.",
+          variant: "error",
+        });
+        return;
+      }
+
+      await applyInboxResponse(json);
+      await reloadState();
+      imported = true;
+    });
+
+    setImportingMessageId(null);
+
+    if (imported) {
+      setFeedback({ message: "Rādījumi pievienoti.", variant: "success" });
+    }
+  }
+
   async function confirmDeleteMessage() {
     if (!messageToDelete) {
       return;
@@ -306,8 +427,8 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
       setMessages(json.data.messages);
       setFetchState(json.data.fetchState);
       setMessageToDelete(null);
-      if (expandedId === messageToDelete.id) {
-        setExpandedId(null);
+      if (messageToView?.id === messageToDelete.id) {
+        setMessageToView(null);
       }
       setFeedback({ message: "E-pasta ieraksts dzēsts.", variant: "success" });
     });
@@ -337,8 +458,297 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
   }
 
   return (
-    <>
+    <div className="space-y-6">
+      {showInbox ? (
+      <section className={cardClassName}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <IconMail className="size-4 text-zinc-500" />
+            <h3 className="text-base font-semibold text-zinc-900">Ievāktie e-pasti</h3>
+          </div>
+          <div
+            className="inline-flex rounded-full bg-zinc-100 p-1"
+            role="group"
+            aria-label="E-pastu filtrs pēc rādījumiem"
+          >
+            <button
+              type="button"
+              aria-pressed={importFilter === "pending"}
+              className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                importFilter === "pending"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+              onClick={() => setImportFilter("pending")}
+            >
+              Nav ielikti
+              <span className="text-xs text-zinc-500">{pendingCount}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={importFilter === "imported"}
+              className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${
+                importFilter === "imported"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+              onClick={() => setImportFilter("imported")}
+            >
+              <IconCheck className="size-4" />
+              Ielikti
+              <span className="text-xs text-zinc-500">{importedCount}</span>
+            </button>
+          </div>
+        </div>
+        <p className="mt-2 text-sm text-zinc-500">
+          Ielikti ir e-pasti, no kuriem rādījumi ir saglabāti. Ja rādījumos avots ir web, šis
+          e-pasts nav bijis avots.
+        </p>
+        {reviewCount > 0 ? (
+          <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+            {reviewCount === 1
+              ? "1 e-pastam nav rādījumu, tikai teksts. Nepieciešams apskatīt."
+              : `${reviewCount} e-pastiem nav rādījumu, tikai teksts. Nepieciešams apskatīt.`}
+          </p>
+        ) : null}
+        <div className="mt-3">
+          <IconInput
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Meklēt pēc klienta numura, skaitītāja, adreses, vārda, tēmas vai teksta"
+            icon={<IconHash className="size-4" />}
+            aria-label="Meklēt e-pastu sarakstā"
+          />
+        </div>
+
+        {rows.length === 0 ? (
+          <p className="mt-3 text-sm text-zinc-500">
+            Vēl nav ievākts neviens e-pasts. Nospiediet „Ievākt datus no e-pasta”.
+          </p>
+        ) : visibleRows.length === 0 ? (
+          <p className="mt-3 text-sm text-zinc-500">
+            {normalizedQuery
+              ? "Nav e-pastu, kas atbilst meklēšanai."
+              : importFilter === "pending"
+                ? "Visi ievāktie e-pasti ir ielikti pie rādījumiem."
+                : "Vēl neviens e-pasts nav ielikts pie rādījumiem."}
+          </p>
+        ) : (
+          <div className="mt-4">
+            <table className={`${tableClassName} w-full table-fixed`}>
+              <thead>
+                <tr className="text-left text-zinc-500">
+                  <th className="w-36 px-3 py-2 font-medium">Saņemts</th>
+                  <th className="px-3 py-2 font-medium">Tēma / sūtītājs</th>
+                  <th className="w-56 px-3 py-2 font-medium">Klients</th>
+                  <th className="px-3 py-2 font-medium">Rādījumi</th>
+                  <th className="w-16 px-3 py-2 font-medium">Darbības</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {visibleRows.map(({ message, matchedClient, enriched }) => {
+                  const consumptionAlertM3 = state.settings.highConsumptionAlertM3 ?? 0;
+                  const hasHighConsumption =
+                    consumptionAlertM3 > 0 &&
+                    enriched.matchedReadings.some(
+                      (match) =>
+                        match.consumption !== null && match.consumption > consumptionAlertM3,
+                    );
+                  const needsReview = emailNeedsReview(message);
+
+                  return (
+                  <tr
+                    key={message.id}
+                    className={`align-top text-zinc-800 ${
+                      hasHighConsumption ? "bg-red-100" : needsReview ? "bg-amber-100" : ""
+                    }`}
+                  >
+                    <td className="px-3 py-3 text-sm whitespace-nowrap">
+                      {message.receivedAt
+                        ? formatDateTimeDisplay(message.receivedAt)
+                        : formatDateTimeDisplay(message.fetchedAt)}
+                    </td>
+                    <td className="min-w-0 px-3 py-3">
+                      <p className="font-medium break-words text-zinc-900">
+                        {message.subject || "(bez tēmas)"}
+                      </p>
+                      <p className="mt-1 break-all text-xs text-zinc-500">
+                        {message.fromAddress || "—"}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className={statusBadgeClassName(message.parseStatus === "parsed")}>
+                          {PARSE_STATUS_LABELS[message.parseStatus]}
+                        </span>
+                        {needsReview ? (
+                          <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-amber-300">
+                            Nepieciešams apskatīt
+                          </span>
+                        ) : null}
+                        {message.submissionImportedAt ? (
+                          <span className={statusBadgeClassName(true)}>
+                            Pievienots nodotajiem rādījumiem
+                            {message.submissionMonth
+                              ? ` · ${formatMonthLabel(message.submissionMonth)}`
+                              : ""}
+                          </span>
+                        ) : null}
+                        {!message.submissionImportedAt ? (
+                          <span className="text-xs text-zinc-500">
+                            Uzticamība: {message.parsed.confidence}
+                          </span>
+                        ) : null}
+                      </div>
+                      {message.submissionImportError && !message.submissionImportedAt ? (
+                        <p className="mt-2 text-xs text-red-600">{message.submissionImportError}</p>
+                      ) : null}
+                    </td>
+                    <td className="min-w-0 px-3 py-3 text-sm">
+                      {matchedClient ? (
+                        <>
+                          {matchedClient.name ? (
+                            <p className="font-medium break-words text-zinc-900">{matchedClient.name}</p>
+                          ) : null}
+                          <p className={matchedClient.name ? "text-zinc-500" : "font-medium"}>
+                            {matchedClient.clientNumber}
+                          </p>
+                          <p className="mt-1 break-words text-xs text-zinc-600">
+                            {matchedClient.address}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          {message.parsed.clientNumber ? (
+                            <p className="font-medium">Nr. {message.parsed.clientNumber}</p>
+                          ) : null}
+                          {message.parsed.addressHint ? (
+                            <p
+                              className={`break-words text-xs text-zinc-500 ${message.parsed.clientNumber ? "mt-1" : ""}`}
+                            >
+                              {message.parsed.addressHint}
+                            </p>
+                          ) : null}
+                          <p
+                            className={`text-xs text-amber-700 ${
+                              message.parsed.clientNumber || message.parsed.addressHint ? "mt-1" : ""
+                            }`}
+                          >
+                            Nav atrasts DB
+                          </p>
+                        </>
+                      )}
+                    </td>
+                    <td className="min-w-0 px-3 py-3">
+                      {enriched.matchedReadings.length === 0 ? (
+                        <p
+                          className={`text-xs ${
+                            needsReview ? "font-medium text-amber-800" : "text-zinc-500"
+                          }`}
+                        >
+                          {needsReview
+                            ? "Nav rādījumu, tikai teksts. Nepieciešams apskatīt."
+                            : "Nav"}
+                        </p>
+                      ) : (
+                        <ul className="space-y-2 text-xs">
+                          {enriched.matchedReadings.map((match, index) => (
+                            <li
+                              key={`${message.id}-match-${index}`}
+                              className={`rounded px-1 ${
+                                match.meterId
+                                  ? match.isValidReading
+                                    ? "text-emerald-800"
+                                    : "bg-yellow-100 text-yellow-900"
+                                  : "text-amber-700"
+                              }`}
+                            >
+                              <p className="break-words font-medium text-zinc-900">
+                                {formatMatchedReadingSummary(match)}
+                              </p>
+                              <p
+                                className={`break-words ${
+                                  consumptionAlertM3 > 0 &&
+                                  match.consumption !== null &&
+                                  match.consumption > consumptionAlertM3
+                                    ? "font-medium text-red-700"
+                                    : ""
+                                }`}
+                              >
+                                {formatReading(match.source.currentValue)}
+                                {match.baselineReading !== null
+                                  ? ` (${formatReading(match.baselineReading)})`
+                                  : ""}
+                                {match.consumption !== null
+                                  ? ` - ${formatReading(match.consumption)} m³`
+                                  : match.baselineReading !== null &&
+                                      match.source.currentValue < match.baselineReading
+                                    ? ` - ${formatReading(match.source.currentValue - match.baselineReading)} m³`
+                                    : ""}
+                              </p>
+                              <p className="text-zinc-500">
+                                {MATCH_METHOD_LABELS[match.matchMethod]}
+                                {match.source.label ? ` · no teksta: ${match.source.label}` : ""}
+                              </p>
+                              {match.notes.map((note) => (
+                                <p key={note} className="text-amber-700">
+                                  {note}
+                                </p>
+                              ))}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {enriched.warnings.length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-xs text-amber-700">
+                          {enriched.warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-col items-center gap-1">
+                        <TooltipIconButton
+                          tooltip="Dzēst e-pasta ierakstu"
+                          icon={<IconTrash className="size-4" />}
+                          variant="danger"
+                          onClick={() => setMessageToDelete(message)}
+                          disabled={isBusy}
+                        />
+                        <TooltipIconButton
+                          tooltip="Pievieno pie rādījumiem"
+                          icon={
+                            importingMessageId === message.id ? (
+                              <IconSpinner className="size-4" />
+                            ) : (
+                              <IconCheck className="size-4" />
+                            )
+                          }
+                          variant="primary"
+                          onClick={() => void handleImportOne(message)}
+                          disabled={isBusy || Boolean(message.submissionImportedAt)}
+                        />
+                        <TooltipIconButton
+                          tooltip="Skatīt e-pasta tekstu"
+                          icon={<IconEye className="size-4" />}
+                          onClick={() => setMessageToView(message)}
+                          disabled={isBusy}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      ) : null}
+
+      {showSettings ? (
+      <>
       <AdminReadingReminderCard />
+
       <form onSubmit={(event) => void handleSaveEmail(event)} className={`${cardClassName} space-y-4`}>
         <div>
           <h2 className="text-base font-semibold text-zinc-900">E-pasta iestatījumi</h2>
@@ -427,8 +837,8 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
           <div>
             <h2 className="text-base font-semibold text-zinc-900">E-pasta rādījumi</h2>
             <p className="mt-1 text-sm text-zinc-500">
-              cron-job.org ik pēc 15 minūtēm ievāc nelasītos e-pastus. Pēc veiksmīgas parsēšanas
-              rādījumi automātiski nonāk sadaļā „Rādījumi”.
+              cron-job.org ik pēc 15 minūtēm ievāc nelasītos e-pastus. Rādījumi nonāk sadaļā
+              „Rādījumi” pēc importa, ja klients un visi skaitītāji ir piesaistīti.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -544,178 +954,12 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
           </p>
         </div>
       </div>
+      </>
+      ) : null}
 
-      <section className={cardClassName}>
-        <div className="flex items-center gap-2">
-          <IconMail className="size-4 text-zinc-500" />
-          <h3 className="text-base font-semibold text-zinc-900">Ievāktie e-pasti</h3>
-        </div>
-
-        {rows.length === 0 ? (
-          <p className="mt-3 text-sm text-zinc-500">
-            Vēl nav ievākts neviens e-pasts. Nospiediet „Ievākt datus no e-pasta”.
-          </p>
-        ) : (
-          <div className="mt-4">
-            <table className={`${tableClassName} w-full table-fixed`}>
-              <thead>
-                <tr className="text-left text-zinc-500">
-                  <th className="w-36 px-3 py-2 font-medium">Saņemts</th>
-                  <th className="px-3 py-2 font-medium">Tēma / sūtītājs</th>
-                  <th className="w-48 px-3 py-2 font-medium">Klients</th>
-                  <th className="px-3 py-2 font-medium">Rādījumi</th>
-                  <th className="w-14 px-3 py-2 font-medium">Darbības</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {rows.map(({ message, matchedClient, enriched }) => (
-                  <tr key={message.id} className="align-top text-zinc-800">
-                    <td className="px-3 py-3 text-sm whitespace-nowrap">
-                      {message.receivedAt
-                        ? formatDateTimeDisplay(message.receivedAt)
-                        : formatDateTimeDisplay(message.fetchedAt)}
-                    </td>
-                    <td className="min-w-0 px-3 py-3">
-                      <button
-                        type="button"
-                        className={`w-full text-left ${message.submissionImportedAt ? "" : ""}`}
-                        onClick={() => {
-                          if (message.submissionImportedAt) {
-                            return;
-                          }
-                          setExpandedId((current) =>
-                            current === message.id ? null : message.id,
-                          );
-                        }}
-                      >
-                        <p className="font-medium break-words text-zinc-900">
-                          {message.subject || "(bez tēmas)"}
-                        </p>
-                        <p className="mt-1 break-all text-xs text-zinc-500">
-                          {message.fromAddress || "—"}
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className={statusBadgeClassName(message.parseStatus === "parsed")}>
-                            {PARSE_STATUS_LABELS[message.parseStatus]}
-                          </span>
-                          {message.submissionImportedAt ? (
-                            <span className={statusBadgeClassName(true)}>
-                              Pievienots nodotajiem rādījumiem
-                              {message.submissionMonth
-                                ? ` · ${formatMonthLabel(message.submissionMonth)}`
-                                : ""}
-                            </span>
-                          ) : null}
-                          {!message.submissionImportedAt ? (
-                            <span className="text-xs text-zinc-500">
-                              Uzticamība: {message.parsed.confidence}
-                            </span>
-                          ) : null}
-                        </div>
-                      </button>
-                      {message.submissionImportedAt ? null : expandedId === message.id ? (
-                        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-2 text-xs text-zinc-600">
-                          {message.bodyText || message.subject}
-                        </pre>
-                      ) : null}
-                      {message.submissionImportError && !message.submissionImportedAt ? (
-                        <p className="mt-2 text-xs text-red-600">{message.submissionImportError}</p>
-                      ) : null}
-                    </td>
-                    <td className="min-w-0 px-3 py-3 text-sm">
-                      {matchedClient ? (
-                        <>
-                          <p className="font-medium">{matchedClient.clientNumber}</p>
-                          <p className="mt-1 break-words text-xs text-zinc-600">
-                            {matchedClient.address}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          {message.parsed.clientNumber ? (
-                            <p className="font-medium">Nr. {message.parsed.clientNumber}</p>
-                          ) : null}
-                          {message.parsed.addressHint ? (
-                            <p
-                              className={`break-words text-xs text-zinc-500 ${message.parsed.clientNumber ? "mt-1" : ""}`}
-                            >
-                              {message.parsed.addressHint}
-                            </p>
-                          ) : null}
-                          <p
-                            className={`text-xs text-amber-700 ${
-                              message.parsed.clientNumber || message.parsed.addressHint ? "mt-1" : ""
-                            }`}
-                          >
-                            Nav atrasts DB
-                          </p>
-                        </>
-                      )}
-                    </td>
-                    <td className="min-w-0 px-3 py-3">
-                      {enriched.matchedReadings.length === 0 ? (
-                        <p className="text-xs text-zinc-500">Nav</p>
-                      ) : (
-                        <ul className="space-y-2 text-xs">
-                          {enriched.matchedReadings.map((match, index) => (
-                            <li
-                              key={`${message.id}-match-${index}`}
-                              className={
-                                match.meterId
-                                  ? match.isValidReading
-                                    ? "text-emerald-800"
-                                    : "text-red-700"
-                                  : "text-amber-700"
-                              }
-                            >
-                              <p className="break-words font-medium text-zinc-900">
-                                {formatMatchedReadingSummary(match)}
-                              </p>
-                              <p className="break-words">
-                                {match.baselineReading !== null
-                                  ? `${formatReading(match.baselineReading)} → ${formatReading(match.source.currentValue)}`
-                                  : formatReading(match.source.currentValue)}
-                                {match.consumption !== null
-                                  ? ` · patēriņš ${formatReading(match.consumption)} m³`
-                                  : ""}
-                              </p>
-                              <p className="text-zinc-500">
-                                {MATCH_METHOD_LABELS[match.matchMethod]}
-                                {match.source.label ? ` · no teksta: ${match.source.label}` : ""}
-                              </p>
-                              {match.notes.map((note) => (
-                                <p key={note} className="text-amber-700">
-                                  {note}
-                                </p>
-                              ))}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {enriched.warnings.length > 0 ? (
-                        <ul className="mt-2 space-y-1 text-xs text-amber-700">
-                          {enriched.warnings.map((warning) => (
-                            <li key={warning}>{warning}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      <TooltipIconButton
-                        tooltip="Dzēst e-pasta ierakstu"
-                        icon={<IconTrash className="size-4" />}
-                        variant="danger"
-                        onClick={() => setMessageToDelete(message)}
-                        disabled={isBusy}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      {messageToView ? (
+        <EmailBodySideModal message={messageToView} onClose={() => setMessageToView(null)} />
+      ) : null}
 
       {messageToDelete ? (
         <ConfirmCloseDialog
@@ -735,6 +979,6 @@ export function AdminEmailTab({ initialInbox = null }: Partial<AdminEmailTabProp
           onDismiss={() => setFeedback(null)}
         />
       ) : null}
-    </>
+    </div>
   );
 }

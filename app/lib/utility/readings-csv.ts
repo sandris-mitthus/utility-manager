@@ -1,9 +1,9 @@
 import { isoToDisplayDate } from "@/app/lib/format-date";
-import { roundReading } from "@/app/lib/utility/helpers";
+import { calculateConsumption, roundReading } from "@/app/lib/utility/helpers";
 import { readingSourceLabel } from "@/app/lib/utility/reading-source";
 import type { UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
 
-const READINGS_CSV_HEADER = [
+export const READINGS_CSV_HEADER = [
   "Klienta numurs",
   "Klients skaitītāju eksportā",
   "Adrese",
@@ -20,6 +20,21 @@ const READINGS_CSV_HEADER = [
   "Rādījuma ieraksta Nr.",
   "Avots",
 ] as const;
+
+export type ReadingsExportHighlight = "high" | "lower" | null;
+
+export type ReadingsExportRow = {
+  values: string[];
+  highlight: ReadingsExportHighlight;
+};
+
+export type ReadingsExportInput = {
+  clients: UtilityClient[];
+  meters: UtilityMeter[];
+  submissions: UtilitySubmission[];
+  month: string;
+  highConsumptionAlertM3?: number;
+};
 
 function csvField(value: string): string {
   if (/[;"\n\r]/.test(value)) {
@@ -44,20 +59,40 @@ function csvReading(value: number): string {
   return rounded.toFixed(3).replace(/\.?0+$/, "");
 }
 
-export function buildReadingsCsv(input: {
-  clients: UtilityClient[];
-  meters: UtilityMeter[];
-  submissions: UtilitySubmission[];
-  month: string;
-}): string {
+function previousReadingForMeter(
+  meter: UtilityMeter,
+  submission: UtilitySubmission | undefined,
+): number {
+  return submission?.previousReadings?.[meter.id] ?? meter.baselineReading;
+}
+
+function readingHighlight(
+  submitted: number,
+  previous: number,
+  highConsumptionAlertM3: number,
+): ReadingsExportHighlight {
+  if (submitted < previous) {
+    return "lower";
+  }
+
+  const consumption = calculateConsumption(previous, submitted);
+  if (highConsumptionAlertM3 > 0 && consumption !== null && consumption > highConsumptionAlertM3) {
+    return "high";
+  }
+
+  return null;
+}
+
+export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExportRow[] {
   const clientById = new Map(input.clients.map((client) => [client.id, client]));
   const submissionByClientId = new Map(
     input.submissions
       .filter((submission) => submission.month === input.month)
       .map((submission) => [submission.clientId, submission]),
   );
+  const highConsumptionAlertM3 = input.highConsumptionAlertM3 ?? 0;
 
-  const rows = input.meters
+  return input.meters
     .flatMap((meter) => {
       const client = clientById.get(meter.clientId);
       if (!client) {
@@ -71,52 +106,65 @@ export function buildReadingsCsv(input: {
       }
 
       return [
-        [
-          client.clientNumber,
-          client.name,
-          meter.address || client.address,
-          meter.typeCode,
-          meter.number,
-          csvDate(meter.validUntil || meter.verificationDate),
-          csvReading(submitted),
-          client.email,
-          client.phone,
-          client.phoneExtra,
-          client.extraCode,
-          csvDate(meter.readingRegisteredOn),
-          csvDate(meter.readingPeriodEnd),
-          meter.readingRecordNumber,
-          readingSourceLabel(submission?.sources?.[meter.id]),
-        ],
+        {
+          values: [
+            client.clientNumber,
+            client.name,
+            meter.address || client.address,
+            meter.typeCode,
+            meter.number,
+            csvDate(meter.validUntil || meter.verificationDate),
+            csvReading(submitted),
+            client.email,
+            client.phone,
+            client.phoneExtra,
+            client.extraCode,
+            csvDate(meter.readingRegisteredOn),
+            csvDate(meter.readingPeriodEnd),
+            meter.readingRecordNumber,
+            readingSourceLabel(submission?.sources?.[meter.id]),
+          ],
+          highlight: readingHighlight(
+            submitted,
+            previousReadingForMeter(meter, submission),
+            highConsumptionAlertM3,
+          ),
+        },
       ];
     })
     .sort((left, right) => {
-      const code = left[0].localeCompare(right[0], "lv", { numeric: true });
+      const code = left.values[0].localeCompare(right.values[0], "lv", { numeric: true });
       if (code !== 0) {
         return code;
       }
-      const address = left[2].localeCompare(right[2], "lv");
+      const address = left.values[2].localeCompare(right.values[2], "lv");
       if (address !== 0) {
         return address;
       }
-      const type = left[3].localeCompare(right[3], "lv");
+      const type = left.values[3].localeCompare(right.values[3], "lv");
       if (type !== 0) {
         return type;
       }
-      return left[4].localeCompare(right[4], "lv", { numeric: true });
+      return left.values[4].localeCompare(right.values[4], "lv", { numeric: true });
     });
+}
 
-  return [READINGS_CSV_HEADER.join(";"), ...rows.map((row) => row.map(csvField).join(";"))].join(
+export function buildReadingsCsv(input: ReadingsExportInput): string {
+  const rows = buildReadingsExportRows(input);
+  return [READINGS_CSV_HEADER.join(";"), ...rows.map((row) => row.values.map(csvField).join(";"))].join(
     "\r\n",
   );
 }
 
-export function downloadReadingsCsv(filename: string, csv: string): void {
-  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
+export function downloadReadingsFile(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadReadingsCsv(filename: string, csv: string): void {
+  downloadReadingsFile(filename, new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
 }

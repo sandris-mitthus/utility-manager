@@ -30,7 +30,7 @@ import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
 import { formatDateTimeDisplay } from "@/app/lib/format-date";
-import { findClientByLookup, formatMonthLabel, formatReading } from "@/app/lib/utility/helpers";
+import { findClientForParsedEmail, formatMonthLabel, formatReading } from "@/app/lib/utility/helpers";
 import {
   enrichParsedEmailWithClientMeters,
   formatMatchedReadingSummary,
@@ -115,8 +115,7 @@ export function AdminWhatsappTab() {
 
   const rows = useMemo(() => {
     return messages.map((message) => {
-      const lookupQuery = message.parsed.clientNumber || message.parsed.addressHint || "";
-      const matchedClient = lookupQuery ? findClientByLookup(state.clients, lookupQuery) : null;
+      const matchedClient = findClientForParsedEmail(state.clients, message.parsed);
       const enriched = enrichParsedEmailWithClientMeters(
         message.parsed,
         matchedClient,

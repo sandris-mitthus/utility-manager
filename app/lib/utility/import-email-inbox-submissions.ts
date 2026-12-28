@@ -1,4 +1,9 @@
-import { findClientByLookup, getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import {
+  findClientForParsedEmail,
+  getCurrentMonthKey,
+  resolveImpliedThousandthsReading,
+  roundReading,
+} from "@/app/lib/utility/helpers";
 import {
   markEmailInboxSubmissionImportFailed,
   markEmailInboxSubmissionImported,
@@ -7,7 +12,7 @@ import {
   enrichParsedEmailWithClientMeters,
   type MatchedEmailReading,
 } from "@/app/lib/utility/match-parsed-email-readings";
-import { upsertEmailReadingsInDb } from "@/app/lib/utility/repository";
+import { loadClientMonthSubmission, upsertEmailReadingsInDb } from "@/app/lib/utility/repository";
 import type {
   EmailInboxMessage,
   UtilityClient,
@@ -36,25 +41,88 @@ function resolveSubmissionMonth(message: EmailInboxMessage): string {
   return getCurrentMonthKey(new Date(source));
 }
 
+function isSystemSubmissionNotification(message: EmailInboxMessage): boolean {
+  return /^Rādījumi iesniegti\b/i.test((message.subject ?? "").trim());
+}
+
+function comparableSubmittedReading(value: number, baseline: number | undefined): number {
+  if (baseline === undefined || !Number.isFinite(baseline)) {
+    return roundReading(value);
+  }
+
+  return roundReading(resolveImpliedThousandthsReading(value, baseline));
+}
+
+function submissionAlreadyHasReadings(
+  stored: Record<string, number>,
+  readings: Record<string, number>,
+  previousReadings: Record<string, number> = {},
+): boolean {
+  const entries = Object.entries(readings);
+  if (entries.length === 0) {
+    return false;
+  }
+
+  return entries.every(([meterId, value]) => {
+    const current = stored[meterId];
+    if (current === undefined) {
+      return false;
+    }
+
+    const baseline = previousReadings[meterId];
+    return (
+      comparableSubmittedReading(Number(current), baseline) ===
+      comparableSubmittedReading(value, baseline)
+    );
+  });
+}
+
+export function emailImportSkipMessage(reason: string): string {
+  switch (reason) {
+    case "already_imported":
+      return "Šis e-pasts jau ir pievienots rādījumiem.";
+    case "system_notification":
+      return "Sistēmas paziņojumu atzīmē kā ieliktu tikai tad, ja rādījumi jau ir iesniegti.";
+    case "parse_incomplete":
+      return "E-pastā nav atrasts derīgs rādījumu teksts.";
+    case "no_client_lookup":
+      return "Nav atrasts klienta numurs vai adrese.";
+    case "client_not_found":
+      return "Klients nav atrasts.";
+    case "no_readings":
+      return "Nav atrasts neviens rādījums.";
+    case "unmatched_readings":
+      return "Ne visi rādījumi ir piesaistīti skaitītājiem.";
+    case "invalid_readings":
+      return "Kāds rādījums nav derīgs.";
+    default:
+      return "Rādījumus neizdevās pievienot.";
+  }
+}
+
 export function evaluateEmailImportReadiness(
   message: EmailInboxMessage,
   clients: UtilityClient[],
   meters: UtilityMeter[],
+  options?: { allowSystemNotification?: boolean },
 ): EmailImportReadiness {
   if (message.submissionImportedAt) {
     return { ready: false, reason: "already_imported" };
+  }
+
+  if (!options?.allowSystemNotification && isSystemSubmissionNotification(message)) {
+    return { ready: false, reason: "system_notification" };
   }
 
   if (message.parseStatus !== "parsed") {
     return { ready: false, reason: "parse_incomplete" };
   }
 
-  const lookupQuery = message.parsed.clientNumber || message.parsed.addressHint || "";
-  if (!lookupQuery) {
+  if (!message.parsed.clientNumber && !message.parsed.addressHint) {
     return { ready: false, reason: "no_client_lookup" };
   }
 
-  const client = findClientByLookup(clients, lookupQuery);
+  const client = findClientForParsedEmail(clients, message.parsed);
   if (!client) {
     return { ready: false, reason: "client_not_found" };
   }
@@ -69,11 +137,9 @@ export function evaluateEmailImportReadiness(
     return { ready: false, reason: "unmatched_readings" };
   }
 
-  const invalid = enriched.matchedReadings.filter(
-    (item) => !item.meterId || !item.isValidReading,
-  );
-  if (invalid.length > 0) {
-    return { ready: false, reason: "invalid_readings" };
+  const unmatched = enriched.matchedReadings.filter((item) => !item.meterId);
+  if (unmatched.length > 0) {
+    return { ready: false, reason: "unmatched_readings" };
   }
 
   const readings: Record<string, number> = {};
@@ -102,18 +168,38 @@ export async function importEmailInboxMessageToSubmissions(
   message: EmailInboxMessage,
   clients: UtilityClient[],
   meters: UtilityMeter[],
+  options?: { allowSystemNotification?: boolean },
 ): Promise<"imported" | "skipped" | "failed"> {
-  const readiness = evaluateEmailImportReadiness(message, clients, meters);
+  const notification = isSystemSubmissionNotification(message);
+  const readiness = evaluateEmailImportReadiness(message, clients, meters, {
+    allowSystemNotification: Boolean(options?.allowSystemNotification || notification),
+  });
 
   if (!readiness.ready) {
-    if (readiness.reason === "already_imported") {
-      return "skipped";
-    }
-
     return "skipped";
   }
 
   try {
+    const existing = await loadClientMonthSubmission(readiness.client.id, readiness.month);
+    if (
+      existing &&
+      submissionAlreadyHasReadings(
+        existing.readings,
+        readiness.readings,
+        existing.previousReadings ?? readiness.previousReadings,
+      )
+    ) {
+      await markEmailInboxSubmissionImported(message.id, {
+        clientId: readiness.client.id,
+        month: readiness.month,
+      });
+      return "imported";
+    }
+
+    if (notification && !options?.allowSystemNotification) {
+      return "skipped";
+    }
+
     await upsertEmailReadingsInDb(
       readiness.client.id,
       readiness.month,
@@ -134,6 +220,47 @@ export async function importEmailInboxMessageToSubmissions(
   }
 }
 
+export async function markAlreadySubmittedEmailInboxMessages(
+  messages: EmailInboxMessage[],
+  clients: UtilityClient[],
+  meters: UtilityMeter[],
+): Promise<number> {
+  let marked = 0;
+
+  for (const message of messages) {
+    if (message.submissionImportedAt) {
+      continue;
+    }
+
+    const readiness = evaluateEmailImportReadiness(message, clients, meters, {
+      allowSystemNotification: true,
+    });
+    if (!readiness.ready) {
+      continue;
+    }
+
+    const existing = await loadClientMonthSubmission(readiness.client.id, readiness.month);
+    if (
+      !existing ||
+      !submissionAlreadyHasReadings(
+        existing.readings,
+        readiness.readings,
+        existing.previousReadings ?? readiness.previousReadings,
+      )
+    ) {
+      continue;
+    }
+
+    await markEmailInboxSubmissionImported(message.id, {
+      clientId: readiness.client.id,
+      month: readiness.month,
+    });
+    marked += 1;
+  }
+
+  return marked;
+}
+
 export async function importPendingEmailInboxSubmissions(
   messages: EmailInboxMessage[],
   clients: UtilityClient[],
@@ -146,13 +273,19 @@ export async function importPendingEmailInboxSubmissions(
     failed: 0,
   };
 
-  const pending = messages
-    .filter((message) => !message.submissionImportedAt)
-    .slice(0, batchSize);
+  const pending = messages.filter((message) => !message.submissionImportedAt);
+  let processedReady = 0;
 
   for (const message of pending) {
     const result = await importEmailInboxMessageToSubmissions(message, clients, meters);
     summary[result] += 1;
+
+    if (result === "imported" || result === "failed") {
+      processedReady += 1;
+      if (processedReady >= batchSize) {
+        break;
+      }
+    }
   }
 
   return summary;
@@ -160,15 +293,20 @@ export async function importPendingEmailInboxSubmissions(
 
 export async function runEmailInboxImportPipeline(batchSize = 30): Promise<EmailImportBatchSummary> {
   const { loadUtilityAdminState } = await import("@/app/lib/utility/repository");
-  const { listEmailInboxMessages } = await import("@/app/lib/utility/email-inbox-repository");
+  const { EMAIL_INBOX_LIST_LIMIT, listEmailInboxMessages } = await import(
+    "@/app/lib/utility/email-inbox-repository"
+  );
 
   const [state, messages] = await Promise.all([
     loadUtilityAdminState(),
-    listEmailInboxMessages(100),
+    listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
   ]);
 
+  await markAlreadySubmittedEmailInboxMessages(messages, state.clients, state.meters);
+  const latestMessages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+
   return importPendingEmailInboxSubmissions(
-    messages,
+    latestMessages,
     state.clients,
     state.meters,
     batchSize,

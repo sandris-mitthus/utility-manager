@@ -300,6 +300,14 @@ export function IconHash({ className = defaultClassName }: IconProps) {
   );
 }
 
+export function IconCheck({ className = defaultClassName }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
 export function IconSpinner({ className = "size-4 shrink-0 animate-spin" }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">

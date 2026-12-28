@@ -24,14 +24,15 @@ import { minimumEmailLabel } from "@/app/lib/fit-email";
 
 const ADMIN_TABS = [
   { href: "/admin/submissions", label: "Rādījumi", icon: <IconChart /> },
+  { href: "/admin/inbox", label: "Epasti", icon: <IconMail /> },
   { href: "/admin/clients", label: "Klienti", icon: <IconUsers /> },
   { href: "/admin/meters", label: "Skaitītāji", icon: <IconGauge /> },
 ] as const;
 
 const SETTINGS_TABS = [
   { href: "/admin/settings", label: "Iestatījumi", icon: <IconSettings /> },
+  { href: "/admin/email", label: "Epasti", icon: <IconMail /> },
   { href: "/admin/faq", label: "FAQ", icon: <IconMessage /> },
-  { href: "/admin/email", label: "E-pasts", icon: <IconMail /> },
   { href: "/admin/whatsapp", label: "WhatsApp", icon: <IconChat /> },
   { href: "/admin/integrations", label: "Integrācijas", icon: <IconLink /> },
   { href: "/admin/api", label: "API", icon: <IconPhone /> },

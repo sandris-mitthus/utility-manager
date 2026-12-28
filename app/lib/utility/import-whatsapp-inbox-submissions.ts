@@ -1,4 +1,4 @@
-import { findClientByLookup, getCurrentMonthKey } from "@/app/lib/utility/helpers";
+import { findClientForParsedEmail, getCurrentMonthKey } from "@/app/lib/utility/helpers";
 import {
   enrichParsedEmailWithClientMeters,
   type MatchedEmailReading,
@@ -65,12 +65,11 @@ export function evaluateWhatsappImportReadiness(
     return { ready: false, reason: "parse_incomplete" };
   }
 
-  const lookupQuery = message.parsed.clientNumber || message.parsed.addressHint || "";
-  if (!lookupQuery) {
+  if (!message.parsed.clientNumber && !message.parsed.addressHint) {
     return { ready: false, reason: "no_client_lookup" };
   }
 
-  const client = findClientByLookup(clients, lookupQuery);
+  const client = findClientForParsedEmail(clients, message.parsed);
   if (!client) {
     return { ready: false, reason: "client_not_found" };
   }
@@ -90,11 +89,9 @@ export function evaluateWhatsappImportReadiness(
     return { ready: false, reason: "unmatched_readings" };
   }
 
-  const invalid = enriched.matchedReadings.filter(
-    (item) => !item.meterId || !item.isValidReading,
-  );
-  if (invalid.length > 0) {
-    return { ready: false, reason: "invalid_readings" };
+  const unmatched = enriched.matchedReadings.filter((item) => !item.meterId);
+  if (unmatched.length > 0) {
+    return { ready: false, reason: "unmatched_readings" };
   }
 
   const readings: Record<string, number> = {};

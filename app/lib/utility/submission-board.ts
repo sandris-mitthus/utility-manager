@@ -1,10 +1,22 @@
-import type { ReadingSource } from "@/app/lib/utility/reading-source";
+import {
+  calculateConsumption,
+  formatReading,
+  METER_TYPE_LABELS,
+  normalizeLookup,
+} from "@/app/lib/utility/helpers";
+import {
+  readingSourceLabel,
+  type ReadingSource,
+} from "@/app/lib/utility/reading-source";
 import type { MeterType, UtilityClient, UtilityMeter, UtilitySubmission } from "@/app/lib/utility/types";
 
 export const ADMIN_SUBMISSION_PAGE_SIZE = 40;
 export const ADMIN_SUBMISSION_PAGE_SIZE_MAX = 100;
+export const ADMIN_SUBMISSION_SEARCH_DEBOUNCE_MS = 250;
+export const ADMIN_SUBMISSION_SEARCH_MAX_LENGTH = 80;
 
 export type AdminSubmissionGroup = "submitted" | "pending";
+export type AdminSubmissionHighlightFilter = "all" | "high" | "lower";
 
 export type AdminSubmissionBoardMeter = {
   id: string;
@@ -153,4 +165,142 @@ export function sliceAdminSubmissionGroup(
     offset: safeOffset,
     limit: safeLimit,
   };
+}
+
+function compactLookup(value: string): string {
+  return normalizeLookup(value).replace(/[\s-]/g, "");
+}
+
+function submissionRowSearchValues(row: AdminSubmissionBoardRow): string[] {
+  const values = [
+    row.client.clientNumber,
+    row.client.name,
+    row.client.address,
+    row.submitted ? "iesniegts" : row.partial ? "daļēji iesniegts" : "nav iesniegts",
+  ];
+
+  for (const meter of row.meters) {
+    values.push(meter.number, METER_TYPE_LABELS[meter.type], formatReading(meter.previousReading));
+    const submitted = row.submission?.readings[meter.id];
+    if (submitted !== undefined) {
+      values.push(formatReading(submitted), String(submitted));
+    }
+    const previous = row.submission?.previousReadings?.[meter.id];
+    if (previous !== undefined) {
+      values.push(formatReading(previous), String(previous));
+    }
+    const source = readingSourceLabel(row.submission?.sources?.[meter.id]);
+    if (source) {
+      values.push(source);
+    }
+  }
+
+  return values;
+}
+
+export function submissionRowMatchesQuery(row: AdminSubmissionBoardRow, query: string): boolean {
+  const normalized = normalizeLookup(query);
+  if (!normalized) {
+    return true;
+  }
+
+  const compactQuery = compactLookup(query);
+  return submissionRowSearchValues(row).some((value) => {
+    const normalizedValue = normalizeLookup(value);
+    return (
+      normalizedValue.includes(normalized) ||
+      (compactQuery.length > 0 && compactLookup(value).includes(compactQuery))
+    );
+  });
+}
+
+export function meterPreviousMonthReading(
+  row: AdminSubmissionBoardRow,
+  meter: AdminSubmissionBoardMeter,
+): number | undefined {
+  const storedPrevious = row.submission?.previousReadings?.[meter.id];
+  if (storedPrevious !== undefined) {
+    return storedPrevious;
+  }
+
+  if (row.submission) {
+    return meter.baselineReading;
+  }
+
+  return meter.previousReading;
+}
+
+export function meterSubmissionConsumption(
+  row: AdminSubmissionBoardRow,
+  meter: AdminSubmissionBoardMeter,
+): number | null {
+  const submittedReading = row.submission?.readings[meter.id];
+  const previousReading = meterPreviousMonthReading(row, meter);
+  if (submittedReading === undefined || previousReading === undefined) {
+    return null;
+  }
+
+  return calculateConsumption(previousReading, submittedReading);
+}
+
+export function meterReadingIsLower(
+  row: AdminSubmissionBoardRow,
+  meter: AdminSubmissionBoardMeter,
+): boolean {
+  const submittedReading = row.submission?.readings[meter.id];
+  const previousReading = meterPreviousMonthReading(row, meter);
+  return (
+    submittedReading !== undefined &&
+    previousReading !== undefined &&
+    submittedReading < previousReading
+  );
+}
+
+export function submissionRowHasHighConsumption(
+  row: AdminSubmissionBoardRow,
+  consumptionAlertM3: number,
+): boolean {
+  return (
+    consumptionAlertM3 > 0 &&
+    row.meters.some((meter) => {
+      const consumption = meterSubmissionConsumption(row, meter);
+      return consumption !== null && consumption > consumptionAlertM3;
+    })
+  );
+}
+
+export function submissionRowHasLowerReading(row: AdminSubmissionBoardRow): boolean {
+  return row.meters.some((meter) => meterReadingIsLower(row, meter));
+}
+
+export function submissionRowMatchesHighlight(
+  row: AdminSubmissionBoardRow,
+  highlight: AdminSubmissionHighlightFilter,
+  consumptionAlertM3: number,
+): boolean {
+  if (highlight === "high") {
+    return submissionRowHasHighConsumption(row, consumptionAlertM3);
+  }
+
+  if (highlight === "lower") {
+    return submissionRowHasLowerReading(row);
+  }
+
+  return true;
+}
+
+export function filterAdminSubmissionRows(
+  rows: AdminSubmissionBoardRow[],
+  query: string,
+  highlight: AdminSubmissionHighlightFilter = "all",
+  consumptionAlertM3 = 0,
+): AdminSubmissionBoardRow[] {
+  const trimmed = query.trim();
+  return rows.filter((row) => {
+    if (trimmed && !submissionRowMatchesQuery(row, trimmed)) {
+      return false;
+    }
+
+    return submissionRowMatchesHighlight(row, highlight, consumptionAlertM3);
+  });
 }

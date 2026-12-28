@@ -1,4 +1,8 @@
-import { calculateConsumption, METER_TYPE_LABELS } from "@/app/lib/utility/helpers";
+import {
+  calculateConsumption,
+  METER_TYPE_LABELS,
+  resolveImpliedThousandthsReading,
+} from "@/app/lib/utility/helpers";
 import type {
   MeterType,
   ParsedEmailReading,
@@ -106,9 +110,13 @@ function readingIsNotLowerThanBaseline(current: number, baseline: number): boole
   return current >= baseline - READING_EPSILON;
 }
 
+function resolvedCurrentValue(reading: ParsedEmailReading, meter: UtilityMeter): number {
+  return resolveImpliedThousandthsReading(reading.currentValue, meter.baselineReading);
+}
+
 function scoreValueAgainstMeter(reading: ParsedEmailReading, meter: UtilityMeter): number {
   const baseline = meter.baselineReading;
-  const current = reading.currentValue;
+  const current = resolvedCurrentValue(reading, meter);
   let score = 0;
   const baselineDistance = Math.abs(current - baseline);
   const increase = current - baseline;
@@ -161,20 +169,23 @@ function buildMatchedReading(
   }
 
   const baseline = meter.baselineReading;
-  const isValid = readingIsNotLowerThanBaseline(source.currentValue, baseline);
-  const consumption = calculateConsumption(baseline, source.currentValue);
+  const currentValue = resolveImpliedThousandthsReading(source.currentValue, baseline);
+  const resolvedSource =
+    currentValue === source.currentValue ? source : { ...source, currentValue };
+  const isValid = readingIsNotLowerThanBaseline(resolvedSource.currentValue, baseline);
+  const consumption = calculateConsumption(baseline, resolvedSource.currentValue);
   const notes = [...extraNotes];
 
   if (!isValid) {
     notes.push(
-      `Rādījums ${source.currentValue} ir mazāks par iepriekšējo (${baseline}) — pārbaudiet.`,
+      `Rādījums ${resolvedSource.currentValue} ir mazāks par iepriekšējo (${baseline}) — pārbaudiet.`,
     );
   } else if (consumption !== null && consumption === 0) {
     notes.push("Patēriņš ir 0 — iespējams, nav mainījies rādījums.");
   }
 
   return {
-    source,
+    source: resolvedSource,
     meterId: meter.id,
     meterNumber: meter.number,
     meterType: meter.type,
@@ -187,20 +198,32 @@ function buildMatchedReading(
   };
 }
 
+function looksLikeMeterNumber(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+
+  const normalized = normalizeMeterNumber(value);
+  return normalized.length >= 3 && /[0-9]/.test(normalized) && /^[A-Z0-9-]+$/.test(normalized);
+}
+
 function findMeterByNumber(
   reading: ParsedEmailReading,
   meters: UtilityMeter[],
 ): UtilityMeter | null {
-  if (!reading.meterNumber) {
-    return null;
+  const candidates = [reading.meterNumber, reading.label].filter(looksLikeMeterNumber);
+
+  for (const candidate of candidates) {
+    const target = normalizeMeterNumber(candidate!);
+    const match =
+      meters.find((meter) => normalizeMeterNumber(meter.number) === target) ??
+      meters.find((meter) => normalizeMeterNumber(meter.number).includes(target));
+    if (match) {
+      return match;
+    }
   }
 
-  const target = normalizeMeterNumber(reading.meterNumber);
-  return (
-    meters.find((meter) => normalizeMeterNumber(meter.number) === target) ??
-    meters.find((meter) => normalizeMeterNumber(meter.number).includes(target)) ??
-    null
-  );
+  return null;
 }
 
 function findMeterByLabel(
@@ -270,7 +293,7 @@ function findMeterByValueIncrease(
   meters: UtilityMeter[],
 ): { meter: UtilityMeter | null; method: EmailReadingMatchMethod } {
   const increasing = meters.filter((meter) =>
-    readingIsNotLowerThanBaseline(reading.currentValue, meter.baselineReading),
+    readingIsNotLowerThanBaseline(resolvedCurrentValue(reading, meter), meter.baselineReading),
   );
 
   if (reading.previousValue !== undefined) {
@@ -299,7 +322,7 @@ function findMeterByValueIncrease(
 
   return {
     meter: best,
-    method: readingIsNotLowerThanBaseline(reading.currentValue, best.baselineReading)
+    method: readingIsNotLowerThanBaseline(resolvedCurrentValue(reading, best), best.baselineReading)
       ? "value_increase"
       : "none",
   };
@@ -313,7 +336,7 @@ function resolveValueMatchMethod(
   reading: ParsedEmailReading,
   meter: UtilityMeter,
 ): EmailReadingMatchMethod {
-  if (readingIsNotLowerThanBaseline(reading.currentValue, meter.baselineReading)) {
+  if (readingIsNotLowerThanBaseline(resolvedCurrentValue(reading, meter), meter.baselineReading)) {
     return "value_increase";
   }
 
@@ -337,9 +360,13 @@ function matchGenericReadingsByOrderedBaseline(
     .sort((left, right) => left.baselineReading - right.baselineReading)
     .slice(0, sortedReadings.length);
 
-  const allValid = sortedReadings.every((reading, index) =>
-    readingIsNotLowerThanBaseline(reading.currentValue, sortedMeters[index]!.baselineReading),
-  );
+  const allValid = sortedReadings.every((reading, index) => {
+    const meter = sortedMeters[index]!;
+    return readingIsNotLowerThanBaseline(
+      resolvedCurrentValue(reading, meter),
+      meter.baselineReading,
+    );
+  });
 
   if (!allValid) {
     return null;

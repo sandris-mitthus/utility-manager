@@ -25,10 +25,13 @@ import {
   getCurrentMonthKey,
   METER_TYPE_LABELS,
   normalizeEmail,
+  normalizeHighConsumptionAlertM3,
   normalizeLookup,
+  resolveImpliedThousandthsReading,
   roundReading,
 } from "@/app/lib/utility/helpers";
-import { buildReadingsCsv } from "@/app/lib/utility/readings-csv";
+import { buildReadingsCsv, type ReadingsExportInput } from "@/app/lib/utility/readings-csv";
+import { buildReadingsXlsx } from "@/app/lib/utility/readings-xlsx";
 import {
   parseReadingSources,
   type ReadingSource,
@@ -43,10 +46,12 @@ import {
 } from "@/app/lib/utility/meter-list";
 import {
   buildAdminSubmissionBoard,
+  filterAdminSubmissionRows,
   sliceAdminSubmissionGroup,
   type AdminSubmissionBoard,
   type AdminSubmissionBoardView,
   type AdminSubmissionGroup,
+  type AdminSubmissionHighlightFilter,
 } from "@/app/lib/utility/submission-board";
 import {
   getReadingWindowStatus,
@@ -147,6 +152,7 @@ type ContactSettingsRow = {
   readings_report_last_sent_month?: string | null;
   readings_report_last_error?: string | null;
   readings_report_sent_schedule?: string | null;
+  high_consumption_alert_m3?: number | string | null;
 };
 
 type SubmissionRow = {
@@ -176,6 +182,7 @@ const CONTACT_SETTINGS_BASE_COLUMNS = ["email", "sms_number", "whatsapp_number",
 const CONTACT_SETTINGS_ADMIN_COLUMNS = ["imap_host", "email_password"];
 const READING_TEMPLATE_COLUMNS = ["reading_submission_template"];
 const READING_WINDOW_COLUMNS = ["reading_window_days"];
+const HIGH_CONSUMPTION_ALERT_COLUMNS = ["high_consumption_alert_m3"];
 const WHATSAPP_PUBLIC_COLUMNS = ["whatsapp_mode", "whatsapp_message_template"];
 const WHATSAPP_ADMIN_COLUMNS = [
   "whatsapp_phone_number_id",
@@ -200,7 +207,7 @@ const READINGS_REPORT_COLUMNS = [
   "readings_report_last_error",
   "readings_report_sent_schedule",
 ];
-const CONTACT_SETTINGS_ATTEMPTS = 5;
+const CONTACT_SETTINGS_ATTEMPTS = 7;
 const ADMIN_DATA_PAGE_SIZE = 1000;
 const TARGETED_SUBMISSION_CLIENT_LIMIT = 150;
 const SUBMISSION_BOARD_CACHE_MS = 15_000;
@@ -208,6 +215,7 @@ const SUBMISSION_BOARD_CACHE_MS = 15_000;
 let meterBaselineColumnAvailable: boolean | null = null;
 let readingSubmissionTemplateColumnAvailable: boolean | null = null;
 let readingWindowDaysColumnAvailable: boolean | null = null;
+let highConsumptionAlertColumnAvailable: boolean | null = null;
 let whatsappColumnsAvailable: boolean | null = null;
 let readingReminderColumnsAvailable: boolean | null = null;
 let readingsReportColumnsAvailable: boolean | null = null;
@@ -278,6 +286,10 @@ function buildContactSettingsColumns(includeAdminFields: boolean): string {
     columns.push(...READING_WINDOW_COLUMNS);
   }
 
+  if (highConsumptionAlertColumnAvailable !== false) {
+    columns.push(...HIGH_CONSUMPTION_ALERT_COLUMNS);
+  }
+
   if (whatsappColumnsAvailable !== false) {
     columns.push(...WHATSAPP_PUBLIC_COLUMNS);
     if (includeAdminFields) {
@@ -303,6 +315,10 @@ function markOptionalContactSettingsColumnsAvailable() {
 
   if (readingWindowDaysColumnAvailable === null) {
     readingWindowDaysColumnAvailable = true;
+  }
+
+  if (highConsumptionAlertColumnAvailable === null) {
+    highConsumptionAlertColumnAvailable = true;
   }
 
   if (whatsappColumnsAvailable === null) {
@@ -333,6 +349,14 @@ function markMissingOptionalContactSettingsColumn(message: string | undefined): 
     isMissingColumnError(message, "reading_window_days")
   ) {
     readingWindowDaysColumnAvailable = false;
+    return true;
+  }
+
+  if (
+    highConsumptionAlertColumnAvailable !== false &&
+    isMissingColumnError(message, "high_consumption_alert_m3")
+  ) {
+    highConsumptionAlertColumnAvailable = false;
     return true;
   }
 
@@ -389,6 +413,11 @@ async function queryContactSettingsRow(
   supabase: ReturnType<typeof createAdminClient>,
   options: { includeAdminFields: boolean },
 ): Promise<ContactSettingsRow> {
+  // Migrācija var parādīties pēc pirmā neveiksmīgā lasījuma, tāpēc kolonnu mēģinām nolasīt atkārtoti.
+  if (highConsumptionAlertColumnAvailable === false) {
+    highConsumptionAlertColumnAvailable = null;
+  }
+
   for (let attempt = 0; attempt < CONTACT_SETTINGS_ATTEMPTS; attempt += 1) {
     const result = await supabase
       .from("contact_settings")
@@ -475,6 +504,9 @@ function mapAdminSettings(row: ContactSettingsRow): AdminContactSettings {
     readingsReportLastSentAt: row.readings_report_last_sent_at ?? null,
     readingsReportLastSentMonth: row.readings_report_last_sent_month?.trim() ?? "",
     readingsReportLastError: row.readings_report_last_error?.trim() ?? "",
+    highConsumptionAlertM3: normalizeHighConsumptionAlertM3(
+      Number(row.high_consumption_alert_m3 ?? 0),
+    ),
   };
 }
 
@@ -1148,6 +1180,26 @@ export async function loadAdminSubmissions(submissionsMonth = getCurrentMonthKey
   return enrichSubmissionsWithBaselines(submissionRows.map(mapSubmission), meters);
 }
 
+export async function loadClientMonthSubmission(
+  clientId: string,
+  month: string,
+): Promise<UtilitySubmission | null> {
+  requireDb();
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("readings_submissions")
+    .select(SUBMISSION_SELECT_COLUMNS)
+    .eq("client_id", clientId)
+    .eq("month", month)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data ? mapSubmission(data as SubmissionRow) : null;
+}
+
 export async function loadAdminSubmissionBoard(submissionsMonth = getCurrentMonthKey()) {
   requireDb();
   const supabase = createAdminClient();
@@ -1407,9 +1459,13 @@ export async function loadAdminSubmissionBoardView(options: {
   group?: AdminSubmissionGroup;
   offset: number;
   limit: number;
+  query?: string;
+  highlight?: AdminSubmissionHighlightFilter;
 }): Promise<AdminSubmissionBoardView> {
   requireDb();
 
+  const query = options.query?.trim() ?? "";
+  const highlight = options.highlight ?? "all";
   const submittedOffset = options.group === "pending" ? 0 : options.offset;
   const pendingOffset = options.group === "submitted" ? 0 : options.offset;
   const submittedLimit = options.group === "pending" ? 1 : options.limit;
@@ -1419,6 +1475,8 @@ export async function loadAdminSubmissionBoardView(options: {
     options.group ?? "both",
     options.offset,
     options.limit,
+    query,
+    highlight,
   ].join(":");
 
   const existing = submissionBoardViewInflight.get(inflightKey);
@@ -1427,23 +1485,34 @@ export async function loadAdminSubmissionBoardView(options: {
   }
 
   const promise = (async () => {
-    const targeted = await loadTargetedAdminSubmissionBoardView(
-      options.month,
-      submittedOffset,
-      pendingOffset,
-      submittedLimit,
-      pendingLimit,
-    );
+    if (!query && highlight === "all") {
+      const targeted = await loadTargetedAdminSubmissionBoardView(
+        options.month,
+        submittedOffset,
+        pendingOffset,
+        submittedLimit,
+        pendingLimit,
+      );
 
-    if (targeted) {
-      return targeted;
+      if (targeted) {
+        return targeted;
+      }
     }
 
     const board = await loadCachedAdminSubmissionBoard(options.month);
+    const consumptionAlertM3 =
+      highlight === "high" ? (await loadAdminSettings()).highConsumptionAlertM3 : 0;
+    const submittedRows = filterAdminSubmissionRows(
+      board.submittedRows,
+      query,
+      highlight,
+      consumptionAlertM3,
+    );
+    const pendingRows = filterAdminSubmissionRows(board.pendingRows, query);
     return {
       summary: board.summary,
-      submitted: sliceAdminSubmissionGroup(board.submittedRows, submittedOffset, submittedLimit),
-      pending: sliceAdminSubmissionGroup(board.pendingRows, pendingOffset, pendingLimit),
+      submitted: sliceAdminSubmissionGroup(submittedRows, submittedOffset, submittedLimit),
+      pending: sliceAdminSubmissionGroup(pendingRows, pendingOffset, pendingLimit),
     };
   })();
 
@@ -1476,22 +1545,35 @@ export async function loadUtilityAdminShellState(): Promise<UtilityState> {
   };
 }
 
-export async function loadAdminReadingsCsv(month: string): Promise<string> {
+async function loadAdminReadingsExportInput(month: string): Promise<ReadingsExportInput> {
   requireDb();
   const supabase = createAdminClient();
-  const submissionRows = await loadSubmissionRows(supabase, month);
+  const [submissionRows, settings] = await Promise.all([
+    loadSubmissionRows(supabase, month),
+    loadAdminSettings(),
+  ]);
   const submissions = submissionRows.map(mapSubmission);
   const clientIds = [...new Set(submissions.map((submission) => submission.clientId))];
   const [clientRows, meters] = await Promise.all([
     loadClientRowsByIds(supabase, clientIds),
     loadMeterRowsForClientIds(supabase, clientIds),
   ]);
-  return buildReadingsCsv({
+
+  return {
     clients: clientRows.map((client) => mapClientRow(client)),
     meters,
-    submissions,
+    submissions: enrichSubmissionsWithBaselines(submissions, meters),
     month,
-  });
+    highConsumptionAlertM3: settings.highConsumptionAlertM3,
+  };
+}
+
+export async function loadAdminReadingsCsv(month: string): Promise<string> {
+  return buildReadingsCsv(await loadAdminReadingsExportInput(month));
+}
+
+export async function loadAdminReadingsXlsx(month: string): Promise<Uint8Array> {
+  return buildReadingsXlsx(await loadAdminReadingsExportInput(month));
 }
 
 function escapeIlike(value: string): string {
@@ -1717,9 +1799,10 @@ export async function validatePublicSubmissionInDb(
       return { ok: false, status: 400, message: "Norādīts skaitītājs, kas nepieder klientam." };
     }
 
+    const resolved = resolveImpliedThousandthsReading(current, meter.previousReading);
     const alreadySubmitted = coerceReading(existingReadings[meterId]);
     if (alreadySubmitted !== undefined) {
-      if (alreadySubmitted !== roundReading(current)) {
+      if (alreadySubmitted !== roundReading(resolved)) {
         return {
           ok: false,
           status: 409,
@@ -1729,7 +1812,7 @@ export async function validatePublicSubmissionInDb(
       continue;
     }
 
-    if (current < meter.previousReading) {
+    if (resolved < meter.previousReading) {
       return {
         ok: false,
         status: 400,
@@ -1737,7 +1820,7 @@ export async function validatePublicSubmissionInDb(
       };
     }
 
-    acceptedReadings[meterId] = roundReading(current);
+    acceptedReadings[meterId] = roundReading(resolved);
   }
 
   if (Object.keys(acceptedReadings).length === 0) {
@@ -1833,6 +1916,20 @@ function buildContactSettingsUpdatePayload(
       }
     } else {
       payload.reading_window_days = normalizeReadingWindowDays(settings.readingWindowDays);
+    }
+  }
+
+  if (settings.highConsumptionAlertM3 !== undefined) {
+    if (highConsumptionAlertColumnAvailable === false) {
+      if (normalizeHighConsumptionAlertM3(settings.highConsumptionAlertM3) > 0) {
+        throw new Error(
+          "Patēriņa brīdinājuma lauks vēl nav aktivizēts datubāzē. Palaidiet migrāciju 036_high_consumption_alert_m3.sql un mēģiniet vēlreiz.",
+        );
+      }
+    } else {
+      payload.high_consumption_alert_m3 = normalizeHighConsumptionAlertM3(
+        settings.highConsumptionAlertM3,
+      );
     }
   }
 
@@ -2029,7 +2126,10 @@ export async function submitReadingsInDb(
 
     for (const [meterId, reading] of Object.entries(readings)) {
       const current = coerceReading(stored.values[meterId]);
-      const rounded = roundReading(reading);
+      const previous = previousReadings[meterId];
+      const rounded = roundReading(
+        previous === undefined ? reading : resolveImpliedThousandthsReading(reading, previous),
+      );
       if (current !== undefined) {
         if (current !== rounded) {
           throw new Error("Iesniegtais rādījums jau ir saglabāts un to nevar labot.");
@@ -2069,7 +2169,10 @@ export async function submitReadingsInDb(
     }
   } else {
     for (const [meterId, reading] of Object.entries(readings)) {
-      appliedReadings[meterId] = roundReading(reading);
+      const previous = previousReadings[meterId];
+      appliedReadings[meterId] = roundReading(
+        previous === undefined ? reading : resolveImpliedThousandthsReading(reading, previous),
+      );
     }
 
     const { error: insertError } = await supabase.from("readings_submissions").insert({

@@ -82,6 +82,14 @@ export function roundReading(value: number): number {
   return Math.round(value * factor) / factor;
 }
 
+export function normalizeHighConsumptionAlertM3(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+
+  return Math.min(999999.999, roundReading(value));
+}
+
 export function normalizeLookup(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -125,6 +133,41 @@ export function findClientByLookup(
       return numberMatch || addressMatch || reverseAddressMatch;
     }) ?? null
   );
+}
+
+/** Ja numurs ir bez burta, bet DB ir tieši viens 8424A tipa klients, piesaista to. */
+function findClientByLetterSuffix(clients: UtilityClient[], query: string): UtilityClient | null {
+  const normalized = normalizeLookup(query);
+  if (!normalized || !/^\d{2,8}$/.test(normalized)) {
+    return null;
+  }
+
+  const matches = clients.filter((client) => {
+    const number = normalizeLookup(client.clientNumber);
+    return number.startsWith(normalized) && /^[a-z]+$/.test(number.slice(normalized.length));
+  });
+
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+export function findClientForParsedEmail(
+  clients: UtilityClient[],
+  parsed: { clientNumber?: string; addressHint?: string },
+): UtilityClient | null {
+  if (parsed.clientNumber) {
+    const byNumber =
+      findClientByLookup(clients, parsed.clientNumber) ??
+      findClientByLetterSuffix(clients, parsed.clientNumber);
+    if (byNumber) {
+      return byNumber;
+    }
+  }
+
+  if (parsed.addressHint) {
+    return findClientByLookup(clients, parsed.addressHint);
+  }
+
+  return null;
 }
 
 export function getClientMeters(state: Pick<UtilityState, "meters">, clientId: string): UtilityMeter[] {
@@ -179,7 +222,10 @@ export function formatReading(value: number): string {
 }
 
 export function sanitizeReadingInput(value: string): string {
-  const cleaned = value.replace(/[^\d.,]/g, "");
+  const spaced = value.replace(/\u00a0/g, " ").trim();
+  const spacedDecimal = spaced.match(/^(\d+)\s+(\d{1,3})$/);
+  const source = spacedDecimal ? `${spacedDecimal[1]},${spacedDecimal[2]}` : spaced;
+  const cleaned = source.replace(/[^\d.,]/g, "");
   const separatorIndex = cleaned.search(/[.,]/);
   if (separatorIndex === -1) {
     return cleaned;
@@ -195,7 +241,7 @@ export function sanitizeReadingInput(value: string): string {
 }
 
 export function parseReadingInput(value: string): number | null {
-  const normalized = value.trim().replace(",", ".");
+  const normalized = sanitizeReadingInput(value).replace(",", ".");
   if (!normalized) {
     return null;
   }
@@ -217,6 +263,51 @@ export function calculateConsumption(
   }
 
   return roundReading(currentReading - previousReading);
+}
+
+const IMPLIED_THOUSANDTHS_MIN = 1000;
+const IMPLIED_THOUSANDTHS_MAX_CONSUMPTION = 100;
+const IMPLIED_THOUSANDTHS_EPSILON = 0.15;
+
+/**
+ * Ja komats nav norādīts un vesels skaitlis nesaskan ar iepriekšējo rādījumu,
+ * pēdējie 3 cipari ir tūkstošdaļas: 3450 pret 2,728 -> 3,450.
+ * Veseli rādījumi paliek veseli: 1153 pret 1152 paliek 1153.
+ */
+export function resolveImpliedThousandthsReading(
+  currentValue: number,
+  baseline: number,
+): number {
+  if (!Number.isFinite(currentValue) || !Number.isFinite(baseline)) {
+    return currentValue;
+  }
+
+  if (!Number.isInteger(currentValue) || Math.abs(currentValue) < IMPLIED_THOUSANDTHS_MIN) {
+    return currentValue;
+  }
+
+  const implied = roundReading(currentValue / 1000);
+  const integerValid = currentValue >= baseline - IMPLIED_THOUSANDTHS_EPSILON;
+  const impliedValid = implied >= baseline - IMPLIED_THOUSANDTHS_EPSILON;
+
+  if (!impliedValid) {
+    return currentValue;
+  }
+
+  if (!integerValid) {
+    return implied;
+  }
+
+  const integerConsumption = currentValue - baseline;
+  const impliedConsumption = implied - baseline;
+  if (
+    integerConsumption > IMPLIED_THOUSANDTHS_MAX_CONSUMPTION &&
+    impliedConsumption <= IMPLIED_THOUSANDTHS_MAX_CONSUMPTION
+  ) {
+    return implied;
+  }
+
+  return currentValue;
 }
 
 export function hasSubmissionForMonth(
