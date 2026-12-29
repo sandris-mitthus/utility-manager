@@ -43,6 +43,12 @@ export type ReadingsExportInput = {
   consumptionLimits?: ConsumptionLimits;
 };
 
+const INVALID_EXPORT_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+export function sanitizeExportText(value: string): string {
+  return value.replace(INVALID_EXPORT_CHARS, " ").replace(/ {2,}/g, " ").trim();
+}
+
 function csvField(value: string): string {
   if (/[;"\n\r]/.test(value)) {
     return `"${value.replaceAll('"', '""')}"`;
@@ -127,7 +133,7 @@ export function buildReadingsExportRows(input: ReadingsExportInput): ReadingsExp
             csvDate(meter.readingPeriodEnd),
             meter.readingRecordNumber,
             readingSourceLabel(submission?.sources?.[meter.id]),
-          ],
+          ].map(sanitizeExportText),
           highlight: readingHighlight(
             submitted,
             previous,

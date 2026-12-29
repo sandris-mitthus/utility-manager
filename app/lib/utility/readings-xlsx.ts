@@ -1,6 +1,7 @@
 import {
   READINGS_CSV_HEADER,
   buildReadingsExportRows,
+  sanitizeExportText,
   type ReadingsExportHighlight,
   type ReadingsExportInput,
 } from "@/app/lib/utility/readings-csv";
@@ -110,7 +111,7 @@ function zipStore(files: Array<{ name: string; data: Uint8Array }>): Uint8Array 
 }
 
 function xmlEscape(value: string): string {
-  return value
+  return sanitizeExportText(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
