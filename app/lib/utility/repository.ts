@@ -47,15 +47,12 @@ import {
 import {
   buildAdminSubmissionBoard,
   countAdminSubmissionHighlights,
-  countAdminSubmissionPending,
-  filterAdminSubmissionPendingRows,
   filterAdminSubmissionRows,
   sliceAdminSubmissionGroup,
   type AdminSubmissionBoard,
   type AdminSubmissionBoardView,
   type AdminSubmissionGroup,
   type AdminSubmissionHighlightFilter,
-  type AdminSubmissionPendingFilter,
 } from "@/app/lib/utility/submission-board";
 import {
   getReadingWindowStatus,
@@ -1475,11 +1472,26 @@ async function buildBoardRowsForClients(
   );
 }
 
+function groupPageSlice(
+  group: AdminSubmissionGroup | undefined,
+  target: AdminSubmissionGroup,
+  offset: number,
+  limit: number,
+): { offset: number; limit: number } {
+  if (!group || group === target) {
+    return { offset, limit };
+  }
+
+  return { offset: 0, limit: 1 };
+}
+
 async function loadTargetedAdminSubmissionBoardView(
   month: string,
   submittedOffset: number,
+  partialOffset: number,
   pendingOffset: number,
   submittedLimit: number,
+  partialLimit: number,
   pendingLimit: number,
 ): Promise<AdminSubmissionBoardView | null> {
   const supabase = createAdminClient();
@@ -1500,55 +1512,78 @@ async function loadTargetedAdminSubmissionBoardView(
     submissions,
     submittedClientMeters,
   );
+  const fullySubmittedIdSet = new Set(fullySubmittedIds);
+  const partialIds = submittedClientIds.filter((clientId) => !fullySubmittedIdSet.has(clientId));
+  const submittedOrPartialIds = [...fullySubmittedIds, ...partialIds];
 
-  const [submittedPage, pendingPage] = await Promise.all([
+  const [submittedPage, partialPage, pendingPage] = await Promise.all([
     loadClientPageRows(supabase, {
       includeIds: fullySubmittedIds,
       offset: submittedOffset,
       limit: submittedLimit,
     }),
     loadClientPageRows(supabase, {
-      excludeIds: fullySubmittedIds,
+      includeIds: partialIds,
+      offset: partialOffset,
+      limit: partialLimit,
+    }),
+    loadClientPageRows(supabase, {
+      excludeIds: submittedOrPartialIds,
       offset: pendingOffset,
       limit: pendingLimit,
     }),
   ]);
 
-  const [submittedBoard, pendingBoard, submittedClientRows, settings] = await Promise.all([
+  const [submittedBoard, partialBoard, pendingBoard, submittedClientRows, partialClientRows, settings] =
+    await Promise.all([
+      buildBoardRowsForClients(
+        supabase,
+        month,
+        submittedPage.rows,
+        submissions,
+        submittedClientMeters,
+      ),
+      buildBoardRowsForClients(
+        supabase,
+        month,
+        partialPage.rows,
+        submissions,
+        submittedClientMeters,
+      ),
+      buildBoardRowsForClients(
+        supabase,
+        month,
+        pendingPage.rows,
+        submissions,
+        submittedClientMeters,
+      ),
+      loadClientRowsByIds(supabase, fullySubmittedIds),
+      loadClientRowsByIds(supabase, partialIds),
+      loadAdminSettings(),
+    ]);
+  const [submittedCountBoard, partialCountBoard] = await Promise.all([
     buildBoardRowsForClients(
       supabase,
       month,
-      submittedPage.rows,
+      submittedClientRows,
       submissions,
       submittedClientMeters,
     ),
     buildBoardRowsForClients(
       supabase,
       month,
-      pendingPage.rows,
+      partialClientRows,
       submissions,
       submittedClientMeters,
     ),
-    loadClientRowsByIds(supabase, fullySubmittedIds),
-    loadAdminSettings(),
   ]);
-  const submittedCountBoard = await buildBoardRowsForClients(
-    supabase,
-    month,
-    submittedClientRows,
-    submissions,
-    submittedClientMeters,
-  );
-  const fullySubmittedIdSet = new Set(fullySubmittedIds);
-  const partialClientCount = submittedClientIds.filter(
-    (clientId) => !fullySubmittedIdSet.has(clientId),
-  ).length;
-  const pendingClientCount = Math.max(0, clientCount - fullySubmittedIds.length);
+  const pendingClientCount = Math.max(0, clientCount - submittedOrPartialIds.length);
 
   return {
     summary: {
       clientCount,
       submittedClientCount: fullySubmittedIds.length,
+      partialClientCount: partialIds.length,
       pendingClientCount,
       meterCount,
       submittedMeterCount,
@@ -1557,16 +1592,21 @@ async function loadTargetedAdminSubmissionBoardView(
       submittedCountBoard.submittedRows,
       settings,
     ),
-    pendingCounts: {
-      all: pendingClientCount,
-      partial: partialClientCount,
-      missing: Math.max(0, pendingClientCount - partialClientCount),
-    },
+    partialHighlightCounts: countAdminSubmissionHighlights(
+      partialCountBoard.partialRows,
+      settings,
+    ),
     submitted: {
       rows: submittedBoard.submittedRows,
       total: submittedPage.total,
       offset: submittedOffset,
       limit: submittedLimit,
+    },
+    partial: {
+      rows: partialBoard.partialRows,
+      total: partialPage.total,
+      offset: partialOffset,
+      limit: partialLimit,
     },
     pending: {
       rows: pendingBoard.pendingRows,
@@ -1584,17 +1624,17 @@ export async function loadAdminSubmissionBoardView(options: {
   limit: number;
   query?: string;
   highlight?: AdminSubmissionHighlightFilter;
-  pendingFilter?: AdminSubmissionPendingFilter;
 }): Promise<AdminSubmissionBoardView> {
   requireDb();
 
   const query = options.query?.trim() ?? "";
   const highlight = options.highlight ?? "all";
-  const pendingFilter = options.pendingFilter ?? "all";
-  const submittedOffset = options.group === "pending" ? 0 : options.offset;
-  const pendingOffset = options.group === "submitted" ? 0 : options.offset;
-  const submittedLimit = options.group === "pending" ? 1 : options.limit;
-  const pendingLimit = options.group === "submitted" ? 1 : options.limit;
+  const submittedPage = groupPageSlice(options.group, "submitted", options.offset, options.limit);
+  const partialPage = groupPageSlice(options.group, "partial", options.offset, options.limit);
+  const pendingPage = groupPageSlice(options.group, "pending", options.offset, options.limit);
+  const submittedHighlight =
+    !options.group || options.group === "submitted" ? highlight : "all";
+  const partialHighlight = !options.group || options.group === "partial" ? highlight : "all";
   const inflightKey = [
     options.month,
     options.group ?? "both",
@@ -1602,7 +1642,6 @@ export async function loadAdminSubmissionBoardView(options: {
     options.limit,
     query,
     highlight,
-    pendingFilter,
   ].join(":");
 
   const existing = submissionBoardViewInflight.get(inflightKey);
@@ -1611,13 +1650,15 @@ export async function loadAdminSubmissionBoardView(options: {
   }
 
   const promise = (async () => {
-    if (!query && highlight === "all" && pendingFilter === "all") {
+    if (!query && highlight === "all") {
       const targeted = await loadTargetedAdminSubmissionBoardView(
         options.month,
-        submittedOffset,
-        pendingOffset,
-        submittedLimit,
-        pendingLimit,
+        submittedPage.offset,
+        partialPage.offset,
+        pendingPage.offset,
+        submittedPage.limit,
+        partialPage.limit,
+        pendingPage.limit,
       );
 
       if (targeted) {
@@ -1631,21 +1672,28 @@ export async function loadAdminSubmissionBoardView(options: {
     const submittedRows = filterAdminSubmissionRows(
       queriedSubmittedRows,
       "",
-      highlight,
+      submittedHighlight,
       limits,
     );
-    const queriedPendingRows = filterAdminSubmissionPendingRows(board.pendingRows, query);
-    const pendingRows = filterAdminSubmissionPendingRows(
-      queriedPendingRows,
+    const queriedPartialRows = filterAdminSubmissionRows(board.partialRows, query);
+    const partialRows = filterAdminSubmissionRows(
+      queriedPartialRows,
       "",
-      pendingFilter,
+      partialHighlight,
+      limits,
     );
+    const pendingRows = filterAdminSubmissionRows(board.pendingRows, query);
     return {
       summary: board.summary,
       highlightCounts: countAdminSubmissionHighlights(queriedSubmittedRows, limits),
-      pendingCounts: countAdminSubmissionPending(queriedPendingRows),
-      submitted: sliceAdminSubmissionGroup(submittedRows, submittedOffset, submittedLimit),
-      pending: sliceAdminSubmissionGroup(pendingRows, pendingOffset, pendingLimit),
+      partialHighlightCounts: countAdminSubmissionHighlights(queriedPartialRows, limits),
+      submitted: sliceAdminSubmissionGroup(
+        submittedRows,
+        submittedPage.offset,
+        submittedPage.limit,
+      ),
+      partial: sliceAdminSubmissionGroup(partialRows, partialPage.offset, partialPage.limit),
+      pending: sliceAdminSubmissionGroup(pendingRows, pendingPage.offset, pendingPage.limit),
     };
   })();
 

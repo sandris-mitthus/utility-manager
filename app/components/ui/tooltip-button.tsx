@@ -1,6 +1,17 @@
 "use client";
 
-import { useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   dangerButtonClassName,
   primaryButtonClassName,
@@ -46,16 +57,6 @@ function iconOnlyClassName(variant: ButtonVariant, className: string): string {
   }
 }
 
-function tooltipClassName(placement: TooltipPlacement, visible: boolean): string {
-  const base =
-    "pointer-events-none absolute left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-md bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-lg transition-opacity";
-
-  const visibility = visible ? "opacity-100" : "opacity-0";
-  const position = placement === "bottom" ? "top-full mt-2" : "bottom-full mb-2";
-
-  return `${base} ${visibility} ${position}`;
-}
-
 function hideTooltipOnActivate(
   event: MouseEvent<HTMLButtonElement>,
   setVisible: (visible: boolean) => void,
@@ -64,6 +65,107 @@ function hideTooltipOnActivate(
   setVisible(false);
   event.currentTarget.blur();
   onClick?.(event);
+}
+
+function tooltipPosition(
+  anchor: DOMRect,
+  tooltip: DOMRect,
+  placement: TooltipPlacement,
+): { top: number; left: number } {
+  const gap = 8;
+  const margin = 8;
+  const preferBottom = placement === "bottom";
+  const spaceAbove = anchor.top - margin;
+  const spaceBelow = window.innerHeight - anchor.bottom - margin;
+  const fitsAbove = tooltip.height + gap <= spaceAbove;
+  const fitsBelow = tooltip.height + gap <= spaceBelow;
+  const showBelow = preferBottom ? fitsBelow || !fitsAbove : !fitsAbove && fitsBelow;
+
+  let top = showBelow ? anchor.bottom + gap : anchor.top - tooltip.height - gap;
+  let left = anchor.left + anchor.width / 2 - tooltip.width / 2;
+  left = Math.max(margin, Math.min(left, window.innerWidth - tooltip.width - margin));
+  top = Math.max(margin, Math.min(top, window.innerHeight - tooltip.height - margin));
+
+  return { top, left };
+}
+
+function TooltipLayer({
+  tooltip,
+  visible,
+  placement,
+  anchorRef,
+}: {
+  tooltip: string;
+  visible: boolean;
+  placement: TooltipPlacement;
+  anchorRef: RefObject<HTMLElement | null>;
+}) {
+  const tooltipRef = useRef<HTMLSpanElement | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const anchor = anchorRef.current;
+    const node = tooltipRef.current;
+    if (!anchor || !node) {
+      return;
+    }
+
+    const next = tooltipPosition(
+      anchor.getBoundingClientRect(),
+      node.getBoundingClientRect(),
+      placement,
+    );
+    node.style.top = `${next.top}px`;
+    node.style.left = `${next.left}px`;
+    node.style.visibility = "visible";
+  }, [anchorRef, placement]);
+
+  useLayoutEffect(() => {
+    if (!visible) {
+      return;
+    }
+
+    updatePosition();
+  }, [tooltip, updatePosition, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [updatePosition, visible]);
+
+  if (!visible || typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(
+    <span
+      ref={tooltipRef}
+      role="tooltip"
+      className="pointer-events-none fixed z-[80] max-w-[min(20rem,calc(100vw-1rem))] whitespace-normal rounded-md bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-lg"
+      style={{
+        top: 0,
+        left: 0,
+        visibility: "hidden",
+      }}
+    >
+      {tooltip}
+    </span>,
+    document.body,
+  );
+}
+
+function useTooltipVisibility() {
+  const [tooltipVisible, setTooltipVisible] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+
+  return { tooltipVisible, setTooltipVisible, anchorRef };
 }
 
 export function TooltipButton({
@@ -81,7 +183,7 @@ export function TooltipButton({
   onMouseLeave,
   ...props
 }: TooltipButtonProps) {
-  const [tooltipVisible, setTooltipVisible] = useState(false);
+  const { tooltipVisible, setTooltipVisible, anchorRef } = useTooltipVisibility();
 
   const classes = [
     variantClassName(variant),
@@ -93,6 +195,7 @@ export function TooltipButton({
 
   return (
     <span
+      ref={anchorRef}
       className={`relative ${block || fullWidth ? "flex w-full" : "inline-flex"} ${fullWidth ? "w-full" : ""}`}
     >
       <button
@@ -113,9 +216,12 @@ export function TooltipButton({
         {icon}
         {children}
       </button>
-      <span role="tooltip" className={tooltipClassName(tooltipPlacement, tooltipVisible)}>
-        {tooltip}
-      </span>
+      <TooltipLayer
+        tooltip={tooltip}
+        visible={tooltipVisible}
+        placement={tooltipPlacement}
+        anchorRef={anchorRef}
+      />
     </span>
   );
 }
@@ -137,11 +243,11 @@ export function TooltipIconButton({
   onMouseLeave,
   ...props
 }: TooltipIconButtonProps) {
-  const [tooltipVisible, setTooltipVisible] = useState(false);
+  const { tooltipVisible, setTooltipVisible, anchorRef } = useTooltipVisibility();
   const isFullWidth = className.includes("w-full");
 
   return (
-    <span className={`relative inline-flex ${isFullWidth ? "w-full" : ""}`}>
+    <span ref={anchorRef} className={`relative inline-flex ${isFullWidth ? "w-full" : ""}`}>
       <button
         type={type}
         className={iconOnlyClassName(variant, `${isFullWidth ? "w-full " : ""}${className}`)}
@@ -159,9 +265,12 @@ export function TooltipIconButton({
       >
         {icon}
       </button>
-      <span role="tooltip" className={tooltipClassName(tooltipPlacement, tooltipVisible)}>
-        {tooltip}
-      </span>
+      <TooltipLayer
+        tooltip={tooltip}
+        visible={tooltipVisible}
+        placement={tooltipPlacement}
+        anchorRef={anchorRef}
+      />
     </span>
   );
 }

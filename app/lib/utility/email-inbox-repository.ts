@@ -303,6 +303,28 @@ export async function resetEmailForwardAttempts(): Promise<void> {
   }
 }
 
+export async function listImportedEmailInboxMessagesForClientMonth(
+  clientId: string,
+  month: string,
+): Promise<EmailInboxMessage[]> {
+  requireDb();
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("email_inbox_messages")
+    .select(INBOX_SELECT_COLUMNS)
+    .eq("submission_client_id", clientId)
+    .eq("submission_month", month)
+    .not("submission_imported_at", "is", null)
+    .order("received_at", { ascending: false, nullsFirst: false })
+    .order("fetched_at", { ascending: false });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
 export async function getEmailInboxMessage(id: string): Promise<EmailInboxMessage | null> {
   requireDb();
   const supabase = createAdminClient();

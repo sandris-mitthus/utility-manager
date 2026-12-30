@@ -20,9 +20,8 @@ export const ADMIN_SUBMISSION_PAGE_SIZE_MAX = 100;
 export const ADMIN_SUBMISSION_SEARCH_DEBOUNCE_MS = 250;
 export const ADMIN_SUBMISSION_SEARCH_MAX_LENGTH = 80;
 
-export type AdminSubmissionGroup = "submitted" | "pending";
+export type AdminSubmissionGroup = "submitted" | "partial" | "pending";
 export type AdminSubmissionHighlightFilter = "all" | "high" | "lower";
-export type AdminSubmissionPendingFilter = "all" | "missing" | "partial";
 
 export type AdminSubmissionBoardMeter = {
   id: string;
@@ -54,6 +53,7 @@ export type AdminSubmissionBoardRow = {
 export type AdminSubmissionBoardSummary = {
   clientCount: number;
   submittedClientCount: number;
+  partialClientCount: number;
   pendingClientCount: number;
   meterCount: number;
   submittedMeterCount: number;
@@ -63,12 +63,6 @@ export type AdminSubmissionHighlightCounts = {
   all: number;
   high: number;
   lower: number;
-};
-
-export type AdminSubmissionPendingCounts = {
-  all: number;
-  missing: number;
-  partial: number;
 };
 
 export type AdminSubmissionGroupPage = {
@@ -81,14 +75,16 @@ export type AdminSubmissionGroupPage = {
 export type AdminSubmissionBoard = {
   summary: AdminSubmissionBoardSummary;
   submittedRows: AdminSubmissionBoardRow[];
+  partialRows: AdminSubmissionBoardRow[];
   pendingRows: AdminSubmissionBoardRow[];
 };
 
 export type AdminSubmissionBoardView = {
   summary: AdminSubmissionBoardSummary;
   highlightCounts: AdminSubmissionHighlightCounts;
-  pendingCounts: AdminSubmissionPendingCounts;
+  partialHighlightCounts: AdminSubmissionHighlightCounts;
   submitted: AdminSubmissionGroupPage;
+  partial: AdminSubmissionGroupPage;
   pending: AdminSubmissionGroupPage;
 };
 
@@ -111,6 +107,7 @@ export function buildAdminSubmissionBoard(
   }
 
   const submittedRows: AdminSubmissionBoardRow[] = [];
+  const partialRows: AdminSubmissionBoardRow[] = [];
   const pendingRows: AdminSubmissionBoardRow[] = [];
   let meterCount = 0;
   let submittedMeterCount = 0;
@@ -155,6 +152,8 @@ export function buildAdminSubmissionBoard(
 
     if (fullySubmitted) {
       submittedRows.push(row);
+    } else if (row.partial) {
+      partialRows.push(row);
     } else {
       pendingRows.push(row);
     }
@@ -164,11 +163,13 @@ export function buildAdminSubmissionBoard(
     summary: {
       clientCount: clients.length,
       submittedClientCount: submittedRows.length,
+      partialClientCount: partialRows.length,
       pendingClientCount: pendingRows.length,
       meterCount,
       submittedMeterCount,
     },
     submittedRows,
+    partialRows,
     pendingRows,
   };
 }
@@ -331,37 +332,8 @@ export function submissionRowMatchesHighlight(
   return true;
 }
 
-export function submissionRowMatchesPendingFilter(
-  row: AdminSubmissionBoardRow,
-  pendingFilter: AdminSubmissionPendingFilter,
-): boolean {
-  if (pendingFilter === "partial") {
-    return row.partial;
-  }
-
-  if (pendingFilter === "missing") {
-    return !row.partial;
-  }
-
-  return true;
-}
-
-export function countAdminSubmissionPending(
-  rows: AdminSubmissionBoardRow[],
-): AdminSubmissionPendingCounts {
-  let partial = 0;
-
-  for (const row of rows) {
-    if (row.partial) {
-      partial += 1;
-    }
-  }
-
-  return {
-    all: rows.length,
-    missing: rows.length - partial,
-    partial,
-  };
+export function submissionRowHasEmailSource(row: AdminSubmissionBoardRow): boolean {
+  return Object.values(row.submission?.sources ?? {}).includes("email");
 }
 
 export function filterAdminSubmissionRows(
@@ -377,20 +349,5 @@ export function filterAdminSubmissionRows(
     }
 
     return submissionRowMatchesHighlight(row, highlight, limits);
-  });
-}
-
-export function filterAdminSubmissionPendingRows(
-  rows: AdminSubmissionBoardRow[],
-  query: string,
-  pendingFilter: AdminSubmissionPendingFilter = "all",
-): AdminSubmissionBoardRow[] {
-  const trimmed = query.trim();
-  return rows.filter((row) => {
-    if (trimmed && !submissionRowMatchesQuery(row, trimmed)) {
-      return false;
-    }
-
-    return submissionRowMatchesPendingFilter(row, pendingFilter);
   });
 }
