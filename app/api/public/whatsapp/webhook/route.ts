@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { checkRateLimit, getRequestIp, rateLimitResponse } from "@/app/lib/security/rate-limit";
 import { writeSystemAuditLog } from "@/app/lib/security/audit-log";
+import { loadMatchContextForMessages } from "@/app/lib/utility/email-match-context";
 import { importPendingWhatsappInboxSubmissions } from "@/app/lib/utility/import-whatsapp-inbox-submissions";
-import { loadUtilityAdminState } from "@/app/lib/utility/repository";
 import { insertWhatsappInboxMessage } from "@/app/lib/utility/whatsapp-inbox-repository";
 import {
   extractWhatsappTextMessages,
@@ -84,11 +84,11 @@ export async function POST(request: NextRequest) {
 
     let importSummary = { imported: 0, skipped: 0, failed: 0 };
     if (insertedMessages.length > 0) {
-      const state = await loadUtilityAdminState();
+      const match = await loadMatchContextForMessages(insertedMessages);
       importSummary = await importPendingWhatsappInboxSubmissions(
         insertedMessages,
-        state.clients,
-        state.meters,
+        match.clients,
+        match.meters,
         insertedMessages.length,
       );
     }

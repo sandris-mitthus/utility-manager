@@ -158,6 +158,25 @@ export async function updateEmailFetchState(input: {
 
 export const EMAIL_INBOX_LIST_LIMIT = 1000;
 
+/** Importam: tikai vēl neieliktie e-pasti, lai cron nelasa visu iesūtni. */
+export async function listPendingEmailInboxMessages(
+  limit = EMAIL_INBOX_LIST_LIMIT,
+): Promise<EmailInboxMessage[]> {
+  requireDb();
+  const { data, error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .select(INBOX_SELECT_COLUMNS)
+    .is("submission_imported_at", null)
+    .order("fetched_at", { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
 export async function listEmailInboxMessages(limit = EMAIL_INBOX_LIST_LIMIT): Promise<EmailInboxMessage[]> {
   requireDb();
   const supabase = createAdminClient();
@@ -365,7 +384,7 @@ export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("email_inbox_messages")
-    .select("id, subject, body_text, parsed")
+    .select("id, parsed")
     .order("fetched_at", { ascending: false })
     .limit(Math.max(batchSize, EMAIL_INBOX_LIST_LIMIT));
 
@@ -373,18 +392,33 @@ export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise
     throw new Error(error.message);
   }
 
-  let updatedCount = 0;
-
+  const outdatedIds: string[] = [];
   for (const row of data ?? []) {
-    if (updatedCount >= batchSize) {
-      break;
-    }
-
     const stored = safeParseStoredParsed(row.parsed);
     if ((stored.parseVersion ?? 0) >= EMAIL_PARSE_VERSION) {
       continue;
     }
+    outdatedIds.push(row.id);
+    if (outdatedIds.length >= batchSize) {
+      break;
+    }
+  }
 
+  if (outdatedIds.length === 0) {
+    return 0;
+  }
+
+  const { data: outdatedRows, error: outdatedError } = await supabase
+    .from("email_inbox_messages")
+    .select("id, subject, body_text")
+    .in("id", outdatedIds);
+
+  if (outdatedError) {
+    throw new Error(outdatedError.message);
+  }
+
+  let updatedCount = 0;
+  for (const row of outdatedRows ?? []) {
     await updateParsedInboxRow(row.id, row.subject ?? "", row.body_text ?? "");
     updatedCount += 1;
   }

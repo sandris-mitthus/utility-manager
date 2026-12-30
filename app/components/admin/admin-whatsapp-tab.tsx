@@ -40,7 +40,13 @@ import {
   WHATSAPP_MESSAGE_TEMPLATE,
   WHATSAPP_MODE_LABELS,
 } from "@/app/lib/utility/whatsapp-message";
-import type { AdminContactSettings, WhatsappInboxMessage, WhatsappMode } from "@/app/lib/utility/types";
+import type {
+  AdminContactSettings,
+  UtilityClient,
+  UtilityMeter,
+  WhatsappInboxMessage,
+  WhatsappMode,
+} from "@/app/lib/utility/types";
 
 type FeedbackState = {
   message: string;
@@ -52,6 +58,8 @@ type InboxResponse = {
   message?: string;
   data?: {
     messages: WhatsappInboxMessage[];
+    clients?: UtilityClient[];
+    meters?: UtilityMeter[];
     webhookConfigured?: boolean;
     reparsedCount?: number;
     importSummary?: {
@@ -102,6 +110,8 @@ const PARSE_STATUS_LABELS: Record<WhatsappInboxMessage["parseStatus"], string> =
 export function AdminWhatsappTab() {
   const { state, reloadState, csrfToken, updateSettings, sendWhatsappTestMessage } = useAdminData();
   const [messages, setMessages] = useState<WhatsappInboxMessage[]>([]);
+  const [matchClients, setMatchClients] = useState<UtilityClient[]>([]);
+  const [matchMeters, setMatchMeters] = useState<UtilityMeter[]>([]);
   const [webhookConfigured, setWebhookConfigured] = useState(false);
   const [pendingAction, setPendingAction] = useState<
     "load" | "import" | "reparse" | "delete" | "save" | "test" | null
@@ -115,11 +125,11 @@ export function AdminWhatsappTab() {
 
   const rows = useMemo(() => {
     return messages.map((message) => {
-      const matchedClient = findClientForParsedEmail(state.clients, message.parsed);
+      const matchedClient = findClientForParsedEmail(matchClients, message.parsed);
       const enriched = enrichParsedEmailWithClientMeters(
         message.parsed,
         matchedClient,
-        state.meters,
+        matchMeters,
       );
       const phoneOk =
         !matchedClient?.phone.trim() || phonesMatch(matchedClient.phone, message.fromWaId);
@@ -131,7 +141,7 @@ export function AdminWhatsappTab() {
         phoneOk,
       };
     });
-  }, [messages, state.clients, state.meters]);
+  }, [matchClients, matchMeters, messages]);
 
   const applyInboxResponse = useCallback(
     async (json: InboxResponse) => {
@@ -140,6 +150,8 @@ export function AdminWhatsappTab() {
       }
 
       setMessages(json.data.messages);
+      setMatchClients(json.data.clients ?? []);
+      setMatchMeters(json.data.meters ?? []);
       if (typeof json.data.webhookConfigured === "boolean") {
         setWebhookConfigured(json.data.webhookConfigured);
       }

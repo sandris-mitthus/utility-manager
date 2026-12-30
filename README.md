@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.62` (see [Changelog](#changelog))
+**Current version:** `1.0.63` (see [Changelog](#changelog))
 
 ---
 
@@ -265,7 +265,7 @@ app/
 ├── api/
 │   ├── admin/               # settings, clients, meters, email/inbox, integrations, submissions (auth + CSRF)
 │   ├── cron/
-│   │   ├── fetch-emails/         # GET — IMAP + imports (CRON_SECRET; ārējs scheduler)
+│   │   ├── fetch-emails/         # GET — IMAP + imports; tikai neieliktie e-pasti un piesaistītie klienti
 │   │   ├── reading-reminders/    # GET — rādījumu atgādinājumi porcijās (CRON_SECRET)
 │   │   ├── readings-report/      # GET — mēneša CSV atskaite e-pastā (CRON_SECRET)
 │   │   ├── consumption-alerts/   # GET — patēriņa e-pasti klientiem (CRON_SECRET)
@@ -336,6 +336,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.63
+
+- **Egress** — cron, e-pasta imports un admin lapas vairs nelādē visu klientu un skaitītāju reģistru
+- **Rādījumi** — mēneša saraksts un meklēšana ielādē tikai vajadzīgos klientus, arī ja iesniegumu ir vairāk par 150
+- **E-pasti** — piesaiste lasa tikai šo ziņu klientus; pilnu adrešu indeksu ielādē tikai tad, ja numurs nav atrasts
 
 ### v1.0.62
 

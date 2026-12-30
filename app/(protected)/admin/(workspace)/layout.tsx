@@ -3,7 +3,7 @@ import { AdminDataProvider } from "@/app/components/admin-data-provider";
 import { getAdminAccess } from "@/app/lib/auth/get-admin-access";
 import type { AdminUser } from "@/app/lib/auth/admin-types";
 import { createAdminCsrfToken } from "@/app/lib/security/admin-csrf";
-import { loadUtilityAdminState } from "@/app/lib/utility/repository";
+import { loadUtilityAdminShellState } from "@/app/lib/utility/repository";
 
 export default function AdminWorkspaceLayout({
   children,
@@ -39,7 +39,7 @@ async function AdminDataBoundary({
   admin: AdminUser;
   children: React.ReactNode;
 }) {
-  const initialState = await loadUtilityAdminState();
+  const initialState = await loadUtilityAdminShellState();
   const csrfToken = createAdminCsrfToken(admin);
 
   return (

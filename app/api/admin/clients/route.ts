@@ -10,6 +10,8 @@ import {
   deleteClientById,
   loadAdminClientListPage,
   loadAdminClients,
+  loadAdminMetersForClientIds,
+  loadClientsByEmail,
   upsertClient,
 } from "@/app/lib/utility/repository";
 
@@ -29,12 +31,31 @@ export async function GET(request: NextRequest) {
     return auth.response;
   }
 
+  const email = request.nextUrl.searchParams.get("email")?.trim() ?? "";
   const wantsPage =
     request.nextUrl.searchParams.has("limit") ||
     request.nextUrl.searchParams.has("offset") ||
     request.nextUrl.searchParams.has("q");
 
   try {
+    if (email) {
+      const clients = await loadClientsByEmail(email);
+      const meters = await loadAdminMetersForClientIds(clients.map((client) => client.id));
+      const meterIdsByClientId = new Map<string, string[]>();
+      for (const meter of meters) {
+        const current = meterIdsByClientId.get(meter.clientId) ?? [];
+        current.push(meter.id);
+        meterIdsByClientId.set(meter.clientId, current);
+      }
+      return Response.json({
+        success: true,
+        data: clients.map((client) => ({
+          ...client,
+          meterIds: meterIdsByClientId.get(client.id) ?? [],
+        })),
+      });
+    }
+
     if (!wantsPage) {
       const clients = await loadAdminClients();
       return Response.json({ success: true, data: clients });

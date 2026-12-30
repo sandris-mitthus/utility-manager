@@ -11,13 +11,12 @@ import {
   reparseOutdatedEmailInboxMessages,
   resetEmailForwardAttempts,
 } from "@/app/lib/utility/email-inbox-repository";
-import { isValidEmail, normalizeEmail } from "@/app/lib/utility/helpers";
+import { findClientForParsedEmail, isValidEmail, normalizeEmail } from "@/app/lib/utility/helpers";
 import { getResendCredentials } from "@/app/lib/utility/integrations";
 import { READING_REMINDER_SEND_GAP_MS } from "@/app/lib/utility/reading-reminder-settings";
 import { loadAdminSettings } from "@/app/lib/utility/repository";
-import { findClientForParsedEmail } from "@/app/lib/utility/helpers";
+import { loadMatchContextForMessages } from "@/app/lib/utility/email-match-context";
 import { enrichParsedEmailWithClientMeters } from "@/app/lib/utility/match-parsed-email-readings";
-import { loadAdminClients, loadAdminMeters } from "@/app/lib/utility/repository";
 import { TEXT_FORWARD_MAX_ATTEMPTS, isTextEmail } from "@/app/lib/utility/text-email";
 import type { EmailInboxMessage } from "@/app/lib/utility/types";
 
@@ -71,15 +70,12 @@ async function loadSettingsRow(): Promise<SettingsRow> {
 /** Rinda: teksta e-pasti, kas vēl nav pārsūtīti. Paša saņēmēja vēstules neņem, lai neveidotos aplis. */
 async function loadQueue(forwardEmail: string): Promise<EmailInboxMessage[]> {
   const recipient = normalizeEmail(forwardEmail);
-  const [messages, clients, meters] = await Promise.all([
-    listUnforwardedEmails(),
-    loadAdminClients(),
-    loadAdminMeters(),
-  ]);
-  // Bez skaitītāju saraksta arī rādījumu e-pasts izskatītos pēc teksta.
-  if (clients.length === 0 || meters.length === 0) {
+  const messages = await listUnforwardedEmails();
+  if (messages.length === 0) {
     return [];
   }
+
+  const { clients, meters } = await loadMatchContextForMessages(messages);
 
   return messages.filter(
     (message) =>

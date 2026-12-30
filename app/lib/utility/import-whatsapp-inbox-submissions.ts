@@ -196,20 +196,22 @@ export async function importPendingWhatsappInboxSubmissions(
 export async function runWhatsappInboxImportPipeline(
   batchSize = 30,
 ): Promise<WhatsappImportBatchSummary> {
-  const { loadUtilityAdminState } = await import("@/app/lib/utility/repository");
+  const { loadMatchContextForMessages } = await import("@/app/lib/utility/email-match-context");
   const { listWhatsappInboxMessages } = await import(
     "@/app/lib/utility/whatsapp-inbox-repository"
   );
 
-  const [state, messages] = await Promise.all([
-    loadUtilityAdminState(),
-    listWhatsappInboxMessages(100),
-  ]);
+  const messages = await listWhatsappInboxMessages(100);
+  const pending = messages.filter((message) => !message.submissionImportedAt);
+  if (pending.length === 0) {
+    return { imported: 0, skipped: 0, failed: 0 };
+  }
 
+  const match = await loadMatchContextForMessages(pending);
   return importPendingWhatsappInboxSubmissions(
-    messages,
-    state.clients,
-    state.meters,
+    pending,
+    match.clients,
+    match.meters,
     batchSize,
   );
 }

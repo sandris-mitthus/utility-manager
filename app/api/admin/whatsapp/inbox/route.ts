@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
+import { loadMatchContextForMessages } from "@/app/lib/utility/email-match-context";
 import { runWhatsappInboxImportPipeline } from "@/app/lib/utility/import-whatsapp-inbox-submissions";
 import { deleteIdQuerySchema } from "@/app/lib/utility/schemas";
 import {
@@ -13,6 +14,19 @@ import { isWhatsappWebhookConfigured } from "@/app/lib/utility/whatsapp-webhook"
 const WHATSAPP_IMPORT_BATCH_SIZE = 10;
 export const runtime = "nodejs";
 
+async function loadWhatsappInboxResponseData(extra: Record<string, unknown> = {}) {
+  const messages = await listWhatsappInboxMessages(100);
+  const match = await loadMatchContextForMessages(messages);
+
+  return {
+    messages,
+    clients: match.clients,
+    meters: match.meters,
+    webhookConfigured: isWhatsappWebhookConfigured(),
+    ...extra,
+  };
+}
+
 export async function GET(request: NextRequest) {
   const auth = await requireAdminRead(request);
   if (!auth.ok) {
@@ -20,14 +34,9 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const messages = await listWhatsappInboxMessages(100);
-
     return Response.json({
       success: true,
-      data: {
-        messages,
-        webhookConfigured: isWhatsappWebhookConfigured(),
-      },
+      data: await loadWhatsappInboxResponseData(),
     });
   } catch (error) {
     return Response.json(
@@ -51,7 +60,6 @@ export async function POST(request: NextRequest) {
   try {
     if (action === "reparse") {
       const reparsedCount = await forceReparseAllWhatsappInboxMessages();
-      const messages = await listWhatsappInboxMessages(100);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -63,17 +71,12 @@ export async function POST(request: NextRequest) {
 
       return Response.json({
         success: true,
-        data: {
-          reparsedCount,
-          messages,
-          webhookConfigured: isWhatsappWebhookConfigured(),
-        },
+        data: await loadWhatsappInboxResponseData({ reparsedCount }),
       });
     }
 
     if (action === "import") {
       const importSummary = await runWhatsappInboxImportPipeline(WHATSAPP_IMPORT_BATCH_SIZE);
-      const messages = await listWhatsappInboxMessages(100);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -85,11 +88,7 @@ export async function POST(request: NextRequest) {
 
       return Response.json({
         success: true,
-        data: {
-          importSummary,
-          messages,
-          webhookConfigured: isWhatsappWebhookConfigured(),
-        },
+        data: await loadWhatsappInboxResponseData({ importSummary }),
       });
     }
 
@@ -127,7 +126,6 @@ export async function DELETE(request: NextRequest) {
 
   try {
     await deleteWhatsappInboxMessage(parsed.data.id);
-    const messages = await listWhatsappInboxMessages(100);
 
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
@@ -138,10 +136,7 @@ export async function DELETE(request: NextRequest) {
 
     return Response.json({
       success: true,
-      data: {
-        messages,
-        webhookConfigured: isWhatsappWebhookConfigured(),
-      },
+      data: await loadWhatsappInboxResponseData(),
     });
   } catch (error) {
     return Response.json(

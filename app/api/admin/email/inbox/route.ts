@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireAdminRead, requireAdminWrite } from "@/app/lib/auth/require-admin-mutation";
 import { writeAdminAuditLog } from "@/app/lib/security/audit-log";
 import { cronJobLink } from "@/app/lib/utility/cron-link";
+import { loadMatchContextForMessages } from "@/app/lib/utility/email-match-context";
 import { fetchContactInboxEmails } from "@/app/lib/utility/fetch-contact-inbox";
 import {
   deleteEmailInboxMessage,
@@ -19,19 +20,41 @@ import {
   markAlreadySubmittedEmailInboxMessages,
   runEmailInboxImportPipeline,
 } from "@/app/lib/utility/import-email-inbox-submissions";
-import { loadAdminClients, loadAdminMeters, loadUtilityAdminState } from "@/app/lib/utility/repository";
 import { deleteIdQuerySchema } from "@/app/lib/utility/schemas";
+import type { EmailInboxMessage } from "@/app/lib/utility/types";
 
 const EMAIL_IMPORT_BATCH_SIZE = 10;
 export const runtime = "nodejs";
 
-async function loadInboxResponseData() {
+async function loadInboxResponseData(extra: Record<string, unknown> = {}) {
   const [messages, fetchState] = await Promise.all([
     listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
     loadEmailFetchState(),
   ]);
+  const match = await loadMatchContextForMessages(messages);
 
-  return { messages, fetchState };
+  return {
+    messages,
+    fetchState,
+    clients: match.clients,
+    meters: match.meters,
+    ...extra,
+  };
+}
+
+async function inboxJson(
+  extra: Record<string, unknown> = {},
+  init?: { status?: number; success?: boolean; message?: string },
+) {
+  const data = await loadInboxResponseData(extra);
+  return Response.json(
+    {
+      success: init?.success ?? true,
+      ...(init?.message ? { message: init.message } : {}),
+      data,
+    },
+    init?.status ? { status: init.status } : undefined,
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -42,25 +65,22 @@ export async function GET(request: NextRequest) {
 
   try {
     await reparseOutdatedEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
-    const [clients, meters, inbox] = await Promise.all([
-      loadAdminClients(),
-      loadAdminMeters(),
-      loadInboxResponseData(),
-    ]);
-    await markAlreadySubmittedEmailInboxMessages(inbox.messages, clients, meters);
     await runEmailInboxImportPipeline(EMAIL_IMPORT_BATCH_SIZE);
-    const { messages, fetchState } = await loadInboxResponseData();
     const cron = await cronJobLink("/api/cron/fetch-emails");
-
-    return Response.json({
-      success: true,
-      data: {
-        messages,
-        fetchState,
-        cronUrl: cron.url,
-        cronAuthorization: cron.authorization,
-      },
+    const inbox = await loadInboxResponseData({
+      cronUrl: cron.url,
+      cronAuthorization: cron.authorization,
     });
+    const marked = await markAlreadySubmittedEmailInboxMessages(
+      inbox.messages as EmailInboxMessage[],
+      inbox.clients,
+      inbox.meters,
+    );
+    if (marked > 0) {
+      inbox.messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+    }
+
+    return Response.json({ success: true, data: inbox });
   } catch (error) {
     return Response.json(
       {
@@ -83,7 +103,6 @@ export async function POST(request: NextRequest) {
   try {
     if (action === "reparse") {
       const reparsedCount = await reparseAllEmailInboxMessages();
-      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -93,19 +112,11 @@ export async function POST(request: NextRequest) {
         details: { reparsedCount },
       });
 
-      return Response.json({
-        success: true,
-        data: {
-          reparsedCount,
-          fetchState: await loadEmailFetchState(),
-          messages,
-        },
-      });
+      return inboxJson({ reparsedCount });
     }
 
     if (action === "import") {
       const importSummary = await runEmailInboxImportPipeline(EMAIL_IMPORT_BATCH_SIZE);
-      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -115,14 +126,7 @@ export async function POST(request: NextRequest) {
         details: { importSummary, batchSize: EMAIL_IMPORT_BATCH_SIZE },
       });
 
-      return Response.json({
-        success: true,
-        data: {
-          importSummary,
-          fetchState: await loadEmailFetchState(),
-          messages,
-        },
-      });
+      return inboxJson({ importSummary });
     }
 
     if (action === "import-one") {
@@ -145,32 +149,28 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const state = await loadUtilityAdminState();
-      const readiness = evaluateEmailImportReadiness(message, state.clients, state.meters, {
+      const match = await loadMatchContextForMessages([message]);
+      const readiness = evaluateEmailImportReadiness(message, match.clients, match.meters, {
         allowSystemNotification: true,
       });
 
       if (!readiness.ready) {
-        return Response.json(
+        return inboxJson(
+          {},
           {
             success: false,
+            status: 400,
             message: emailImportSkipMessage(readiness.reason),
-            data: {
-              messages: await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
-              fetchState: await loadEmailFetchState(),
-            },
           },
-          { status: 400 },
         );
       }
 
       const result = await importEmailInboxMessageToSubmissions(
         message,
-        state.clients,
-        state.meters,
+        match.clients,
+        match.meters,
         { allowSystemNotification: true },
       );
-      const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
       await writeAdminAuditLog({
         adminEmail: auth.admin.email,
@@ -181,31 +181,22 @@ export async function POST(request: NextRequest) {
       });
 
       if (result !== "imported") {
+        const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
         const latest = messages.find((item) => item.id === message.id) ?? message;
-        return Response.json(
+        return inboxJson(
+          {},
           {
             success: false,
+            status: 400,
             message: latest.submissionImportError || "Neizdevās pievienot rādījumus.",
-            data: {
-              messages,
-              fetchState: await loadEmailFetchState(),
-            },
           },
-          { status: 400 },
         );
       }
 
-      return Response.json({
-        success: true,
-        data: {
-          messages,
-          fetchState: await loadEmailFetchState(),
-        },
-      });
+      return inboxJson();
     }
 
     const result = await fetchContactInboxEmails();
-    const messages = await listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
 
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
@@ -215,14 +206,7 @@ export async function POST(request: NextRequest) {
       details: result.summary,
     });
 
-    return Response.json({
-      success: true,
-      data: {
-        summary: result.summary,
-        fetchState: await loadEmailFetchState(),
-        messages,
-      },
-    });
+    return inboxJson({ summary: result.summary });
   } catch (error) {
     return Response.json(
       {
@@ -253,10 +237,6 @@ export async function DELETE(request: NextRequest) {
 
   try {
     await deleteEmailInboxMessage(parsed.data.id);
-    const [messages, fetchState] = await Promise.all([
-      listCurrentMonthEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
-      loadEmailFetchState(),
-    ]);
 
     await writeAdminAuditLog({
       adminEmail: auth.admin.email,
@@ -265,13 +245,7 @@ export async function DELETE(request: NextRequest) {
       entityId: parsed.data.id,
     });
 
-    return Response.json({
-      success: true,
-      data: {
-        messages,
-        fetchState,
-      },
-    });
+    return inboxJson();
   } catch (error) {
     return Response.json(
       {

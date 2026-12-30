@@ -298,23 +298,28 @@ export async function importPendingEmailInboxSubmissions(
 }
 
 export async function runEmailInboxImportPipeline(batchSize = 30): Promise<EmailImportBatchSummary> {
-  const { loadUtilityAdminState } = await import("@/app/lib/utility/repository");
-  const { EMAIL_INBOX_LIST_LIMIT, listEmailInboxMessages } = await import(
+  const { loadMatchContextForMessages } = await import("@/app/lib/utility/email-match-context");
+  const { EMAIL_INBOX_LIST_LIMIT, listPendingEmailInboxMessages } = await import(
     "@/app/lib/utility/email-inbox-repository"
   );
 
-  const [state, messages] = await Promise.all([
-    loadUtilityAdminState(),
-    listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT),
-  ]);
+  const messages = await listPendingEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+  if (messages.length === 0) {
+    return { imported: 0, skipped: 0, failed: 0 };
+  }
 
-  await markAlreadySubmittedEmailInboxMessages(messages, state.clients, state.meters);
-  const latestMessages = await listEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+  const match = await loadMatchContextForMessages(messages);
+  await markAlreadySubmittedEmailInboxMessages(messages, match.clients, match.meters);
+  const latestMessages = await listPendingEmailInboxMessages(EMAIL_INBOX_LIST_LIMIT);
+  if (latestMessages.length === 0) {
+    return { imported: 0, skipped: 0, failed: 0 };
+  }
 
+  const latestMatch = await loadMatchContextForMessages(latestMessages);
   return importPendingEmailInboxSubmissions(
     latestMessages,
-    state.clients,
-    state.meters,
+    latestMatch.clients,
+    latestMatch.meters,
     batchSize,
   );
 }

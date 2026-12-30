@@ -27,7 +27,12 @@ import {
   enrichParsedEmailWithClientMeters,
   formatMatchedReadingSummary,
 } from "@/app/lib/utility/match-parsed-email-readings";
-import type { EmailFetchState, EmailInboxMessage } from "@/app/lib/utility/types";
+import type {
+  EmailFetchState,
+  EmailInboxMessage,
+  UtilityClient,
+  UtilityMeter,
+} from "@/app/lib/utility/types";
 import { AdminDemoEmailCard } from "@/app/components/admin/admin-demo-email-card";
 import { AdminReadingReminderCard } from "@/app/components/admin/admin-reading-reminder-card";
 import { AdminReadingsReportCard } from "@/app/components/admin/admin-readings-report-card";
@@ -46,6 +51,8 @@ type InboxResponse = {
   data?: {
     messages: EmailInboxMessage[];
     fetchState: EmailFetchState;
+    clients?: UtilityClient[];
+    meters?: UtilityMeter[];
     summary?: {
       fetchedCount: number;
       newCount: number;
@@ -157,6 +164,8 @@ export function AdminEmailTab({
 }: Partial<AdminEmailTabProps>) {
   const { state, reloadState, csrfToken, updateSettings } = useAdminData();
   const [messages, setMessages] = useState<EmailInboxMessage[]>(initialInbox?.messages ?? []);
+  const [matchClients, setMatchClients] = useState<UtilityClient[]>([]);
+  const [matchMeters, setMatchMeters] = useState<UtilityMeter[]>([]);
   const [fetchState, setFetchState] = useState<EmailFetchState | null>(
     initialInbox?.fetchState ?? null,
   );
@@ -181,14 +190,14 @@ export function AdminEmailTab({
   const rows = useMemo(() => {
     return messages.map((message) => {
       const matchedClient =
-        findClientForParsedEmail(state.clients, message.parsed) ??
+        findClientForParsedEmail(matchClients, message.parsed) ??
         (message.submissionClientId
-          ? (state.clients.find((client) => client.id === message.submissionClientId) ?? null)
+          ? (matchClients.find((client) => client.id === message.submissionClientId) ?? null)
           : null);
       const enriched = enrichParsedEmailWithClientMeters(
         message.parsed,
         matchedClient,
-        state.meters,
+        matchMeters,
       );
 
       return {
@@ -198,7 +207,7 @@ export function AdminEmailTab({
         isText: isTextEmail(message, enriched.matchedReadings),
       };
     });
-  }, [messages, state.clients, state.meters]);
+  }, [matchClients, matchMeters, messages]);
 
   const countByFilter = (filter: InboxImportFilter) =>
     rows.filter((row) => emailMatchesFilter(row.message, filter)).length;
@@ -220,6 +229,8 @@ export function AdminEmailTab({
     }
 
     setMessages(json.data.messages);
+    setMatchClients(json.data.clients ?? []);
+    setMatchMeters(json.data.meters ?? []);
     setFetchState(json.data.fetchState);
     if (json.data.cronAuthorization) {
       setCronAuthorization(json.data.cronAuthorization);

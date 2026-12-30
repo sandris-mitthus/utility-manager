@@ -2,6 +2,7 @@
 
 import { FormEvent, SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "@/app/components/admin-data-provider";
+import { useAdminClientLookup } from "@/app/components/admin/use-admin-client-lookup";
 import { ActionButton } from "@/app/components/ui/action-button";
 import { ConfirmCloseDialog } from "@/app/components/ui/confirm-close-dialog";
 import { FeedbackToast, type FeedbackToastVariant } from "@/app/components/ui/feedback-toast";
@@ -12,14 +13,8 @@ import { TooltipIconButton } from "@/app/components/ui/tooltip-button";
 import { useModalKeyboard } from "@/app/components/ui/use-modal-keyboard";
 import { adminMutationHeaders } from "@/app/lib/security/admin-api";
 import { runPendingAction } from "@/app/lib/run-pending-action";
-import {
-  clientsMatchingEmail,
-  getClientMeters,
-  isValidEmail,
-  normalizeEmail,
-  normalizeLookup,
-} from "@/app/lib/utility/helpers";
-import type { UtilityClient, UtilityState } from "@/app/lib/utility/types";
+import { isValidEmail, normalizeEmail, normalizeLookup } from "@/app/lib/utility/helpers";
+import type { UtilityClient } from "@/app/lib/utility/types";
 
 type ClientReadingEmail = {
   subject: string;
@@ -55,8 +50,22 @@ function clientMatchesQuery(client: UtilityClient, query: string): boolean {
   return haystack.includes(normalized);
 }
 
-function meterCountFor(state: Pick<UtilityState, "meters">, clientId: string): number {
-  return getClientMeters(state, clientId).length;
+function meterCountFor(client: UtilityClient): number {
+  return client.meterIds.length;
+}
+
+type ClientsByEmailResponse = {
+  success?: boolean;
+  data?: UtilityClient[];
+};
+
+async function loadClientsForEmail(email: string): Promise<UtilityClient[]> {
+  const response = await fetch(`/api/admin/clients?email=${encodeURIComponent(email)}`);
+  const json = (await response.json()) as ClientsByEmailResponse;
+  if (!response.ok || !json.success || !json.data) {
+    return [];
+  }
+  return json.data;
 }
 
 function splitRecipientEmails(value: string): string[] {
@@ -253,13 +262,17 @@ function ClientSummary({
 }
 
 export function AdminDemoEmailCard() {
-  const { state, csrfToken } = useAdminData();
+  const { csrfToken } = useAdminData();
   const searchRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [hintsOpen, setHintsOpen] = useState(false);
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [selectedClient, setSelectedClient] = useState<UtilityClient | null>(null);
   const [to, setTo] = useState("");
   const [addedEmails, setAddedEmails] = useState<string[]>([]);
+  const [emailClientMap, setEmailClientMap] = useState<Record<string, UtilityClient[]>>({});
+  const [draftLookup, setDraftLookup] = useState<{ email: string; clients: UtilityClient[] } | null>(
+    null,
+  );
   const [excludedClientIds, setExcludedClientIds] = useState<string[]>([]);
   const [entryMode, setEntryMode] = useState<EntryMode>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -267,17 +280,13 @@ export function AdminDemoEmailCard() {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [confirmSendAll, setConfirmSendAll] = useState(false);
   const isBusy = pendingAction !== null;
-
-  const selectedClient = useMemo(
-    () => state.clients.find((client) => client.id === selectedClientId) ?? null,
-    [selectedClientId, state.clients],
-  );
+  const lookup = useAdminClientLookup(query, [selectedClient]);
 
   const matchedEmailClients = useMemo(() => {
     const seen = new Set<string>();
     const matches: EmailRecipientClient[] = [];
     for (const email of addedEmails) {
-      for (const client of clientsMatchingEmail(state.clients, email)) {
+      for (const client of emailClientMap[normalizeEmail(email)] ?? []) {
         if (seen.has(client.id)) {
           continue;
         }
@@ -286,7 +295,7 @@ export function AdminDemoEmailCard() {
       }
     }
     return matches;
-  }, [addedEmails, state.clients]);
+  }, [addedEmails, emailClientMap]);
 
   const emailClients = useMemo(
     () => matchedEmailClients.filter((item) => !excludedClientIds.includes(item.client.id)),
@@ -297,24 +306,18 @@ export function AdminDemoEmailCard() {
   const draftHasNoContracts =
     entryMode !== "client" &&
     isValidEmail(draftEmail) &&
-    clientsMatchingEmail(state.clients, draftEmail).length === 0;
+    draftLookup?.email === normalizeEmail(draftEmail) &&
+    draftLookup.clients.length === 0;
 
   const hints = useMemo(() => {
     if (!query.trim() || isValidEmail(query)) {
       return [];
     }
 
-    const matches: UtilityClient[] = [];
-    for (const client of state.clients) {
-      if (clientMatchesQuery(client, query)) {
-        matches.push(client);
-      }
-      if (matches.length >= MAX_CLIENT_HINTS) {
-        break;
-      }
-    }
-    return matches;
-  }, [query, state.clients]);
+    return lookup.clients
+      .filter((client) => clientMatchesQuery(client, query))
+      .slice(0, MAX_CLIENT_HINTS);
+  }, [lookup.clients, query]);
 
   useEffect(() => {
     if (!hintsOpen) {
@@ -334,21 +337,24 @@ export function AdminDemoEmailCard() {
   function resetCard() {
     setQuery("");
     setHintsOpen(false);
-    setSelectedClientId(null);
+    setSelectedClient(null);
     setTo("");
     setAddedEmails([]);
+    setEmailClientMap({});
+    setDraftLookup(null);
     setExcludedClientIds([]);
     setEntryMode(null);
     setConfirmSendAll(false);
   }
 
-  function addRecipientEmails(raw: string, reportUnmatched = false): boolean {
+  async function addRecipientEmails(raw: string, reportUnmatched = false): Promise<boolean> {
     const emails = splitRecipientEmails(raw);
     if (emails.length === 0) {
       return false;
     }
 
     const nextEmails = [...addedEmails];
+    const nextMap = { ...emailClientMap };
     const restoredIds = new Set<string>();
     let addedAny = false;
     let invalidEmail = "";
@@ -359,12 +365,13 @@ export function AdminDemoEmailCard() {
         continue;
       }
 
-      const matches = clientsMatchingEmail(state.clients, email);
+      const normalized = normalizeEmail(email);
+      const matches = nextMap[normalized] ?? (await loadClientsForEmail(email));
+      nextMap[normalized] = matches;
       if (matches.length === 0) {
         continue;
       }
 
-      const normalized = normalizeEmail(email);
       if (!nextEmails.some((item) => normalizeEmail(item) === normalized)) {
         nextEmails.push(email.trim());
       }
@@ -373,6 +380,8 @@ export function AdminDemoEmailCard() {
       }
       addedAny = true;
     }
+
+    setEmailClientMap(nextMap);
 
     if (!addedAny) {
       if (reportUnmatched) {
@@ -389,7 +398,7 @@ export function AdminDemoEmailCard() {
     setAddedEmails(nextEmails);
     setExcludedClientIds((current) => current.filter((id) => !restoredIds.has(id)));
     setEntryMode("email");
-    setSelectedClientId(null);
+    setSelectedClient(null);
     setQuery("");
     setHintsOpen(false);
     setTo("");
@@ -397,13 +406,18 @@ export function AdminDemoEmailCard() {
   }
 
   function enterEmailMode(email: string) {
-    if (!addRecipientEmails(email, true)) {
-      setEntryMode("email");
-      setSelectedClientId(null);
-      setQuery("");
-      setHintsOpen(false);
-      setTo(email.trim());
-    }
+    void addRecipientEmails(email, true).then((added) => {
+      if (!added) {
+        setEntryMode("email");
+        setSelectedClient(null);
+        setQuery("");
+        setHintsOpen(false);
+        setTo(email.trim());
+        void loadClientsForEmail(email).then((clients) => {
+          setDraftLookup({ email: normalizeEmail(email), clients });
+        });
+      }
+    });
   }
 
   function removeEmailClient(clientId: string) {
@@ -414,7 +428,7 @@ export function AdminDemoEmailCard() {
     if (addedEmails.length > 0 || entryMode === "email") {
       const email = client.email.trim();
       if (email) {
-        addRecipientEmails(email, true);
+        void addRecipientEmails(email, true);
       } else {
         setFeedback({ message: "Šim klientam nav e-pasta.", variant: "error" });
       }
@@ -431,7 +445,7 @@ export function AdminDemoEmailCard() {
       }
       return current;
     });
-    setSelectedClientId(client.id);
+    setSelectedClient(client);
     setEntryMode("client");
     setQuery("");
     setHintsOpen(false);
@@ -454,24 +468,35 @@ export function AdminDemoEmailCard() {
     const endsWithSeparator = /[,;\s]$/.test(value);
     const parts = splitRecipientEmails(value);
     if (endsWithSeparator || parts.length > 1) {
-      if (!addRecipientEmails(value, endsWithSeparator)) {
-        setTo(endsWithSeparator ? parts.join(" ") : value);
-        if (addedEmails.length > 0 || parts.some((part) => isValidEmail(part))) {
-          setEntryMode("email");
+      void addRecipientEmails(value, endsWithSeparator).then((added) => {
+        if (!added) {
+          setTo(endsWithSeparator ? parts.join(" ") : value);
+          if (addedEmails.length > 0 || parts.some((part) => isValidEmail(part))) {
+            setEntryMode("email");
+          }
         }
-      }
+      });
       return;
     }
 
-    if (isValidEmail(value) && clientsMatchingEmail(state.clients, value).length > 0) {
-      addRecipientEmails(value);
+    if (isValidEmail(value)) {
+      void loadClientsForEmail(value).then((matches) => {
+        if (matches.length > 0) {
+          void addRecipientEmails(value);
+          return;
+        }
+        setTo(value);
+        setEntryMode("email");
+        setSelectedClient(null);
+        setDraftLookup({ email: normalizeEmail(value), clients: matches });
+      });
       return;
     }
 
     setTo(value);
     if (addedEmails.length > 0 || isValidEmail(value)) {
       setEntryMode("email");
-      setSelectedClientId(null);
+      setSelectedClient(null);
       return;
     }
 
@@ -484,9 +509,14 @@ export function AdminDemoEmailCard() {
     if (entryMode === "client" || !to.trim()) {
       return;
     }
-    if (!addRecipientEmails(to, true) && isValidEmail(to)) {
-      setEntryMode("email");
-    }
+    void addRecipientEmails(to, true).then((added) => {
+      if (!added && isValidEmail(to)) {
+        setEntryMode("email");
+        void loadClientsForEmail(to).then((clients) => {
+          setDraftLookup({ email: normalizeEmail(to), clients });
+        });
+      }
+    });
   }
 
   async function openPreview(clientId: string) {
@@ -665,7 +695,7 @@ export function AdminDemoEmailCard() {
                   <li className="px-3 py-2 text-sm text-zinc-500">Nav atrastu klientu</li>
                 ) : (
                   hints.map((client) => (
-                    <li key={client.id} role="option" aria-selected={client.id === selectedClientId}>
+                    <li key={client.id} role="option" aria-selected={client.id === selectedClient?.id}>
                       <button
                         type="button"
                         onClick={() => selectClient(client)}
@@ -745,7 +775,7 @@ export function AdminDemoEmailCard() {
                 <p className="text-emerald-800">Izvēlētais klients</p>
                 <ClientSummary
                   client={selectedClient}
-                  meterCount={meterCountFor(state, selectedClient.id)}
+                  meterCount={meterCountFor(selectedClient)}
                 />
               </div>
               <TooltipIconButton
@@ -780,7 +810,7 @@ export function AdminDemoEmailCard() {
                   key={client.id}
                   className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm"
                 >
-                  <ClientSummary client={client} meterCount={meterCountFor(state, client.id)} />
+                  <ClientSummary client={client} meterCount={meterCountFor(client)} />
                   <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
                     <ActionButton
                       type="button"
