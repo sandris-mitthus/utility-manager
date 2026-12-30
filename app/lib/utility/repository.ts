@@ -1440,6 +1440,37 @@ export async function loadClientMonthSubmission(
   return data ? mapSubmission(data as SubmissionRow) : null;
 }
 
+export async function loadClientMonthSubmissions(
+  clientIds: string[],
+  month: string,
+): Promise<Map<string, UtilitySubmission>> {
+  requireDb();
+  const loaded = new Map<string, UtilitySubmission>();
+  if (clientIds.length === 0) {
+    return loaded;
+  }
+
+  const supabase = createAdminClient();
+  for (let index = 0; index < clientIds.length; index += ID_QUERY_CHUNK_SIZE) {
+    const chunk = clientIds.slice(index, index + ID_QUERY_CHUNK_SIZE);
+    const { data, error } = await supabase
+      .from("readings_submissions")
+      .select(SUBMISSION_SELECT_COLUMNS)
+      .eq("month", month)
+      .in("client_id", chunk);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    for (const row of (data ?? []) as SubmissionRow[]) {
+      loaded.set(row.client_id, mapSubmission(row));
+    }
+  }
+
+  return loaded;
+}
+
 export async function loadAdminSubmissionBoard(submissionsMonth = getCurrentMonthKey()) {
   requireDb();
   const supabase = createAdminClient();
@@ -1450,8 +1481,27 @@ export async function loadAdminSubmissionBoard(submissionsMonth = getCurrentMont
 
 const submissionBoardViewInflight = new Map<string, Promise<AdminSubmissionBoardView>>();
 
-function invalidateAdminSubmissionBoardCache(month?: string) {
+async function invalidateAdminSubmissionBoardCache(month?: string) {
   void month;
+  await markConsumptionEmailDirty();
+}
+
+/** Jauni vai laboti rādījumi atkal jāpārbauda patēriņa e-pastiem. */
+export async function markConsumptionEmailDirty(): Promise<void> {
+  try {
+    const { error } = await createAdminClient()
+      .from("contact_settings")
+      .update({ consumption_email_idle: false })
+      .eq("id", 1);
+    if (error && !error.message.includes("consumption_email_idle")) {
+      throw new Error(error.message);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("consumption_email_idle")) {
+      return;
+    }
+    throw error;
+  }
 }
 
 async function loadClientRowsByIds(
@@ -2566,6 +2616,15 @@ export async function updateContactSettings(
 
     if (!update.error && update.data) {
       markOptionalContactSettingsColumnsAvailable();
+      if (
+        settings.highConsumptionAlertM3 !== undefined ||
+        settings.highConsumptionAlertBusinessM3 !== undefined ||
+        settings.consumptionEmailPrivateEnabled !== undefined ||
+        settings.consumptionEmailBusinessEnabled !== undefined ||
+        settings.consumptionEmailLowerEnabled !== undefined
+      ) {
+        await markConsumptionEmailDirty();
+      }
       return mapAdminSettings(update.data as unknown as ContactSettingsRow);
     }
 
@@ -2682,9 +2741,9 @@ export async function submitReadingsInDb(
 
   try {
     await updateMeterPreviousReadings(supabase, clientId, appliedReadings);
-    invalidateAdminSubmissionBoardCache(month);
+    await invalidateAdminSubmissionBoardCache(month);
   } catch (error) {
-    invalidateAdminSubmissionBoardCache(month);
+    await invalidateAdminSubmissionBoardCache(month);
     try {
       if (existing) {
         const { error: restoreError } = await supabase
@@ -2828,9 +2887,9 @@ export async function correctAdminReadingsInDb(
 
   try {
     await updateMeterPreviousReadings(supabase, clientId, changedReadings);
-    invalidateAdminSubmissionBoardCache(month);
+    await invalidateAdminSubmissionBoardCache(month);
   } catch (error) {
-    invalidateAdminSubmissionBoardCache(month);
+    await invalidateAdminSubmissionBoardCache(month);
     try {
       if (existing) {
         const { error: restoreError } = await supabase
@@ -2933,7 +2992,7 @@ export async function upsertEmailReadingsInDb(
     }
   }
 
-  invalidateAdminSubmissionBoardCache(month);
+  await invalidateAdminSubmissionBoardCache(month);
   return existing ? "merged" : "created";
 }
 

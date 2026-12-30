@@ -54,6 +54,12 @@ function requireDb() {
   }
 }
 
+let parseVersionColumnAvailable: boolean | null = null;
+
+function missingParseVersionColumn(message: string): boolean {
+  return message.includes("parse_version");
+}
+
 function safeParseStoredParsed(value: ParsedMeterEmail | string | null | undefined): ParsedMeterEmail {
   const fallback: ParsedMeterEmail = {
     readings: [],
@@ -167,6 +173,7 @@ export async function listPendingEmailInboxMessages(
     .from("email_inbox_messages")
     .select(INBOX_SELECT_COLUMNS)
     .is("submission_imported_at", null)
+    .is("forwarded_at", null)
     .order("fetched_at", { ascending: false })
     .limit(limit);
 
@@ -250,6 +257,22 @@ export async function listUnforwardedEmails(): Promise<EmailInboxMessage[]> {
   }
 
   return ((data ?? []) as InboxRow[]).map(mapInboxRow);
+}
+
+/** Cik teksta e-pastu vēl gaida pārsūtīšanu. */
+export async function countUnforwardedEmails(): Promise<number> {
+  requireDb();
+  const { count, error } = await createAdminClient()
+    .from("email_inbox_messages")
+    .select("id", { count: "exact", head: true })
+    .is("submission_imported_at", null)
+    .is("forwarded_at", null);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return count ?? 0;
 }
 
 /** Skaits kartei „Teksta e-pastu pārsūtīšana”. */
@@ -368,19 +391,33 @@ async function updateParsedInboxRow(
   const supabase = createAdminClient();
   const reparsed = parseMeterEmail(subject, bodyText);
   const parseStatus = getParseStatusFromParsed(reparsed);
-  const { error } = await supabase
-    .from("email_inbox_messages")
-    .update({ parsed: reparsed, parse_status: parseStatus })
-    .eq("id", id);
+  const payload: Record<string, unknown> = { parsed: reparsed, parse_status: parseStatus };
+  if (parseVersionColumnAvailable !== false) {
+    payload.parse_version = reparsed.parseVersion ?? EMAIL_PARSE_VERSION;
+  }
+
+  const { error } = await supabase.from("email_inbox_messages").update(payload).eq("id", id);
+
+  if (error && parseVersionColumnAvailable !== false && missingParseVersionColumn(error.message)) {
+    parseVersionColumnAvailable = false;
+    const retry = await supabase
+      .from("email_inbox_messages")
+      .update({ parsed: reparsed, parse_status: parseStatus })
+      .eq("id", id);
+    if (retry.error) {
+      throw new Error(retry.error.message);
+    }
+    return;
+  }
 
   if (error) {
     throw new Error(error.message);
   }
+
+  parseVersionColumnAvailable = true;
 }
 
-/** Pārparsē tikai vecās versijas ierakstus (ierobežots batches, lai neizsauktu 500). */
-export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise<number> {
-  requireDb();
+async function listOutdatedInboxIdsFallback(batchSize: number): Promise<string[]> {
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("email_inbox_messages")
@@ -402,6 +439,37 @@ export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise
     if (outdatedIds.length >= batchSize) {
       break;
     }
+  }
+
+  return outdatedIds;
+}
+
+/** Pārparsē tikai vecās versijas ierakstus (ierobežots batches, lai neizsauktu 500). */
+export async function reparseOutdatedEmailInboxMessages(batchSize = 20): Promise<number> {
+  requireDb();
+  const supabase = createAdminClient();
+  let outdatedIds: string[] = [];
+
+  if (parseVersionColumnAvailable !== false) {
+    const { data, error } = await supabase
+      .from("email_inbox_messages")
+      .select("id")
+      .lt("parse_version", EMAIL_PARSE_VERSION)
+      .order("fetched_at", { ascending: false })
+      .limit(batchSize);
+
+    if (error && missingParseVersionColumn(error.message)) {
+      parseVersionColumnAvailable = false;
+    } else if (error) {
+      throw new Error(error.message);
+    } else {
+      parseVersionColumnAvailable = true;
+      outdatedIds = (data ?? []).map((row) => String(row.id));
+    }
+  }
+
+  if (parseVersionColumnAvailable === false) {
+    outdatedIds = await listOutdatedInboxIdsFallback(batchSize);
   }
 
   if (outdatedIds.length === 0) {
@@ -451,21 +519,39 @@ export async function insertEmailInboxMessage(input: {
 
   const parsed = parseMeterEmail(input.subject, input.bodyText);
   const parseStatus = getParseStatusFromParsed(parsed);
+  const payload: Record<string, unknown> = {
+    imap_uid: input.imapUid,
+    message_id: input.messageId,
+    from_address: input.fromAddress,
+    subject: input.subject,
+    body_text: input.bodyText,
+    received_at: input.receivedAt,
+    parsed,
+    parse_status: parseStatus,
+  };
+  if (parseVersionColumnAvailable !== false) {
+    payload.parse_version = parsed.parseVersion ?? EMAIL_PARSE_VERSION;
+  }
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("email_inbox_messages")
-    .insert({
-      imap_uid: input.imapUid,
-      message_id: input.messageId,
-      from_address: input.fromAddress,
-      subject: input.subject,
-      body_text: input.bodyText,
-      received_at: input.receivedAt,
-      parsed,
-      parse_status: parseStatus,
-    })
+    .insert(payload)
     .select(INBOX_SELECT_COLUMNS)
     .maybeSingle();
+
+  if (error && parseVersionColumnAvailable !== false && missingParseVersionColumn(error.message)) {
+    parseVersionColumnAvailable = false;
+    delete payload.parse_version;
+    const retry = await supabase
+      .from("email_inbox_messages")
+      .insert(payload)
+      .select(INBOX_SELECT_COLUMNS)
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  } else if (!error) {
+    parseVersionColumnAvailable = true;
+  }
 
   if (error) {
     if (error.message.includes("duplicate") || error.message.includes("unique")) {

@@ -12,11 +12,16 @@ import {
   enrichParsedEmailWithClientMeters,
   type MatchedEmailReading,
 } from "@/app/lib/utility/match-parsed-email-readings";
-import { loadClientMonthSubmission, upsertEmailReadingsInDb } from "@/app/lib/utility/repository";
+import {
+  loadClientMonthSubmission,
+  loadClientMonthSubmissions,
+  upsertEmailReadingsInDb,
+} from "@/app/lib/utility/repository";
 import type {
   EmailInboxMessage,
   UtilityClient,
   UtilityMeter,
+  UtilitySubmission,
 } from "@/app/lib/utility/types";
 
 export type EmailImportReadiness =
@@ -225,7 +230,10 @@ export async function markAlreadySubmittedEmailInboxMessages(
   clients: UtilityClient[],
   meters: UtilityMeter[],
 ): Promise<number> {
-  let marked = 0;
+  const readyMessages: Array<{
+    message: EmailInboxMessage;
+    readiness: Extract<EmailImportReadiness, { ready: true }>;
+  }> = [];
 
   for (const message of messages) {
     if (message.submissionImportedAt) {
@@ -239,7 +247,28 @@ export async function markAlreadySubmittedEmailInboxMessages(
       continue;
     }
 
-    const existing = await loadClientMonthSubmission(readiness.client.id, readiness.month);
+    readyMessages.push({ message, readiness });
+  }
+
+  if (readyMessages.length === 0) {
+    return 0;
+  }
+
+  const submissionsByMonth = new Map<string, Map<string, UtilitySubmission>>();
+  const clientIdsByMonth = new Map<string, Set<string>>();
+  for (const item of readyMessages) {
+    const ids = clientIdsByMonth.get(item.readiness.month) ?? new Set<string>();
+    ids.add(item.readiness.client.id);
+    clientIdsByMonth.set(item.readiness.month, ids);
+  }
+
+  for (const [month, clientIds] of clientIdsByMonth) {
+    submissionsByMonth.set(month, await loadClientMonthSubmissions([...clientIds], month));
+  }
+
+  let marked = 0;
+  for (const { message, readiness } of readyMessages) {
+    const existing = submissionsByMonth.get(readiness.month)?.get(readiness.client.id) ?? null;
     if (
       !existing ||
       !submissionAlreadyHasReadings(

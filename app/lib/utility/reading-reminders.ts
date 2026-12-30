@@ -365,25 +365,29 @@ export async function runReadingReminders(options: {
     }
   }
 
-  const resend = await getResendCredentials().catch(() => null);
-  if (!resend) {
-    const supabase = createAdminClient();
-    await supabase
-      .from("contact_settings")
-      .update({
-        reading_reminder_last_error: "Resend nav ieslēgts. Ieslēdziet to sadaļā Integrācijas.",
-      })
-      .eq("id", 1);
-    return skipped("Resend nav ieslēgts. Ieslēdziet to sadaļā Integrācijas.");
-  }
-
-  const design = loadEmailDesign();
   const lockToken = await claimRun(control);
   if (!lockToken) {
     return skipped("Izsūtīšanu šobrīd neizdevās sākt. Mēģiniet pēc brīža.");
   }
 
   const snapshot = await loadSnapshot(month, control.batchSize);
+  if (snapshot.candidates.length === 0) {
+    await setLastError(lockToken, "");
+    return finishRun({
+      message: "Šomēnes vairs nav klientu, kuriem jāsūta atgādinājums.",
+      sent: 0,
+      failed: 0,
+      source: options.source,
+    });
+  }
+
+  const resend = await getResendCredentials().catch(() => null);
+  if (!resend) {
+    await setLastError(lockToken, "Resend nav ieslēgts. Ieslēdziet to sadaļā Integrācijas.");
+    return skipped("Resend nav ieslēgts. Ieslēdziet to sadaļā Integrācijas.");
+  }
+
+  const design = loadEmailDesign();
   const startedAt = Date.now();
   let sent = 0;
   let failed = 0;

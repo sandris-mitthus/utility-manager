@@ -194,7 +194,9 @@ async function loadSends(candidates: AlertCandidate[]): Promise<Map<string, Send
   return sends;
 }
 
-function canSend(row: SendRow | undefined): boolean {
+function canSend(
+  row: Pick<SendRow, "status" | "attempts" | "updated_at"> | undefined,
+): boolean {
   if (!row) {
     return true;
   }
@@ -282,17 +284,63 @@ async function finishSend(
   }
 }
 
-async function recordRun(errorMessage: string): Promise<void> {
-  const { error } = await createAdminClient()
-    .from("contact_settings")
-    .update({
-      consumption_email_last_run_at: new Date().toISOString(),
-      consumption_email_last_error: errorMessage.slice(0, 300),
-    })
-    .eq("id", 1);
+async function recordRun(errorMessage: string, idle?: boolean): Promise<void> {
+  const payload: Record<string, string | boolean> = {
+    consumption_email_last_run_at: new Date().toISOString(),
+    consumption_email_last_error: errorMessage.slice(0, 300),
+  };
+  if (idle !== undefined) {
+    payload.consumption_email_idle = idle;
+  }
+
+  const { error } = await createAdminClient().from("contact_settings").update(payload).eq("id", 1);
+  if (error && idle !== undefined && error.message.includes("consumption_email_idle")) {
+    const retry = await createAdminClient()
+      .from("contact_settings")
+      .update({
+        consumption_email_last_run_at: payload.consumption_email_last_run_at,
+        consumption_email_last_error: payload.consumption_email_last_error,
+      })
+      .eq("id", 1);
+    if (retry.error) {
+      throw new Error(retry.error.message);
+    }
+    return;
+  }
   if (error) {
     throw new Error(error.message);
   }
+}
+
+async function loadConsumptionIdle(): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("contact_settings")
+    .select("consumption_email_idle")
+    .eq("id", 1)
+    .maybeSingle();
+
+  if (error) {
+    if (error.message.includes("consumption_email_idle")) {
+      return false;
+    }
+    throw new Error(error.message);
+  }
+
+  return (data as { consumption_email_idle?: boolean | null } | null)?.consumption_email_idle === true;
+}
+
+async function hasRetryableConsumptionSends(month: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("consumption_alert_sends")
+    .select("status, attempts, updated_at")
+    .eq("month", month)
+    .in("status", ["failed", "sending"]);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return ((data ?? []) as SendRow[]).some((row) => canSend(row));
 }
 
 function previewMatches(meters: AlertMeter[], kind: ConsumptionAlertPreviewKind): boolean {
@@ -424,12 +472,19 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
     }
   }
 
+  const month = getReadingMonthKey();
+  if ((await loadConsumptionIdle()) && !(await hasRetryableConsumptionSends(month))) {
+    await recordRun("", true);
+    return skipped("Nav jaunu rādījumu, par kuriem jāsūta e-pasts.");
+  }
+
   if (!(await getResendCredentials().catch(() => null))) {
     await recordRun(RESEND_OFF_MESSAGE);
     return skipped(RESEND_OFF_MESSAGE);
   }
 
-  const queue = (await loadQueue(settings)).slice(
+  const fullQueue = await loadQueue(settings);
+  const queue = fullQueue.slice(
     0,
     normalizeConsumptionEmailBatchSize(settings.consumptionEmailBatchSize),
   );
@@ -437,6 +492,7 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
   let sent = 0;
   let failed = 0;
   let runError = "";
+  let paused = false;
 
   for (const [index, { candidate, send }] of queue.entries()) {
     if (index > 0) {
@@ -444,6 +500,7 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
     }
 
     if (Date.now() - startedAt > SEND_TIME_BUDGET_MS) {
+      paused = true;
       break;
     }
 
@@ -469,6 +526,7 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
         error: runError,
       });
       if (pause) {
+        paused = true;
         break;
       }
       failed += 1;
@@ -479,7 +537,8 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
     sent += 1;
   }
 
-  await recordRun(runError);
+  const idle = fullQueue.length === 0 || (!paused && sent + failed >= fullQueue.length);
+  await recordRun(runError, idle);
   if (sent > 0 || failed > 0) {
     await writeSystemAuditLog({
       action: "consumption_alert_cron",
@@ -492,7 +551,7 @@ export async function runConsumptionAlertEmails(): Promise<ConsumptionAlertRunRe
   return {
     outcome: "sent",
     message:
-      queue.length === 0
+      fullQueue.length === 0
         ? "Nav rādījumu, par kuriem jāsūta e-pasts."
         : `Nosūtīti: ${sent}. Neizdevās: ${failed}.${runError ? ` ${runError}` : ""}`,
     sent,

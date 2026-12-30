@@ -6,6 +6,7 @@ import {
   EMAIL_INBOX_LIST_LIMIT,
   claimEmailForward,
   countForwardedEmails,
+  countUnforwardedEmails,
   finishEmailForward,
   listUnforwardedEmails,
   reparseOutdatedEmailInboxMessages,
@@ -238,6 +239,19 @@ export async function runTextEmailForwarding(options: {
     if (elapsed < settings.interval_minutes * 60_000) {
       return skipped("Intervāls vēl nav pagājis.");
     }
+  }
+
+  if ((await countUnforwardedEmails()) === 0) {
+    if (!(await claimRun(settings.last_run_at))) {
+      return skipped("Pārsūtīšana jau notiek. Mēģiniet pēc brīža.");
+    }
+    await setLastError("");
+    return {
+      outcome: "sent",
+      message: "Nav teksta e-pastu, ko pārsūtīt.",
+      sent: 0,
+      failed: 0,
+    };
   }
 
   if (!(await getResendCredentials().catch(() => null))) {

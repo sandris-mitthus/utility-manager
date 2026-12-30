@@ -31,14 +31,6 @@ function attachLoadedMeterIds(clients: UtilityClient[], meters: UtilityMeter[]):
   }));
 }
 
-function mergeMatchedClients(
-  index: UtilityClient[],
-  matchedClients: UtilityClient[],
-): UtilityClient[] {
-  const matchedById = new Map(matchedClients.map((client) => [client.id, client]));
-  return index.map((client) => matchedById.get(client.id) ?? client);
-}
-
 /**
  * Klienti un skaitītāji tikai šo ziņu piesaistei.
  * Pilnu adrešu indeksu ielādē tikai tad, ja kādu ziņu nevar piesaistīt pēc numura.
@@ -50,8 +42,9 @@ export async function loadMatchContextForMessages(
     return { clients: [], meters: [] };
   }
 
+  const unmatchedMessages = messages.filter((message) => !message.submissionClientId);
   const numberCandidates = await loadAdminClientsForNumberLookups(
-    messages.map((message) => message.parsed.clientNumber ?? ""),
+    unmatchedMessages.map((message) => message.parsed.clientNumber ?? ""),
   );
   const matchedIds = new Set<string>();
   let needsAddressIndex = false;
@@ -59,6 +52,7 @@ export async function loadMatchContextForMessages(
   for (const message of messages) {
     if (message.submissionClientId) {
       matchedIds.add(message.submissionClientId);
+      continue;
     }
 
     const byNumber = message.parsed.clientNumber
@@ -83,7 +77,7 @@ export async function loadMatchContextForMessages(
         matchedIds.add(client.id);
       }
     }
-    clients = mergeMatchedClients(addressIndex, await loadAdminClientsByIds([...matchedIds]));
+    clients = await loadAdminClientsByIds([...matchedIds]);
   } else {
     const loadedById = new Map(numberCandidates.map((client) => [client.id, client]));
     const missingIds = [...matchedIds].filter((id) => !loadedById.has(id));

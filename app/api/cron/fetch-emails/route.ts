@@ -2,6 +2,8 @@ import { fetchContactInboxEmails } from "@/app/lib/utility/fetch-contact-inbox";
 import { runEmailInboxImportPipeline } from "@/app/lib/utility/import-email-inbox-submissions";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function isAuthorizedCron(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim();

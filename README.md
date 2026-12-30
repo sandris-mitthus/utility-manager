@@ -2,7 +2,7 @@
 
 Next.js app for utility readings — public client lookup, admin panel, Supabase Postgres. Based on patterns from [estimate-builder](https://github.com/sandris-mitthus/estimate-builder).
 
-**Current version:** `1.0.63` (see [Changelog](#changelog))
+**Current version:** `1.0.64` (see [Changelog](#changelog))
 
 ---
 
@@ -139,7 +139,7 @@ Copy `.env.example` → `.env.local` and fill in **real** values locally. Never 
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business | Server only; rezerve, ja `contact_settings.whatsapp_phone_number_id` ir tukšs |
 | `WHATSAPP_ACCESS_TOKEN` | WhatsApp Business | Server only; rezerve, ja DB tokens nav saglabāts |
 | `WHATSAPP_API_VERSION` | WhatsApp Business | Graph API versija, noklus. `v21.0` |
-| `CRON_SECRET` | Cron (nav obligāts) | Aizsargā `GET /api/cron/fetch-emails`, `GET /api/cron/reading-reminders`, `GET /api/cron/readings-report`, `GET /api/cron/consumption-alerts` un `GET /api/cron/forward-text-emails` (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) |
+| `CRON_SECRET` | Cron (nav obligāts) | Aizsargā `GET /api/cron/tick` un atsevišķos `GET /api/cron/...` ceļus (`Authorization: Bearer …`); izmanto ārēju cron (ne Vercel) |
 
 ### Supabase setup
 
@@ -206,9 +206,10 @@ Plūsma: **push uz `main`** → paralēli **GitHub Actions** (`gitleaks`, `npm-a
 
 Run `npm run db:migrate` from your machine against the production Supabase DB when you add new migrations.
 
-**E-pasta ievākšana:** nav `vercel.json` cron — Vercel Hobby/limits bieži met kļūdu. Cron-job.org uzdevumiem ir viena `Authorization: Bearer` galvene. Viens sūta rādījumu atgādinājumus. Otrais ik pēc 15 minūtēm lasa iesūtni. Adrese ir admin **E-pasts** blokā „E-pasta rādījumi”. Manuāli to pašu dara poga **Ievākt datus no e-pasta**.
+**E-pasta ievākšana:** nav `vercel.json` cron — Vercel Hobby/limits bieži met kļūdu. Cron-job.org uzdevumiem ir viena `Authorization: Bearer` galvene. Viens uzdevums var izsaukt `GET /api/cron/tick` katru minūti: tas palaiž atgādinājumus, atskaiti, patēriņa e-pastus un teksta pārsūtīšanu, bet iesūtni lasa ne biežāk kā ik pēc 15 minūtēm. Atsevišķie `/api/cron/...` ceļi paliek. Adrese e-pasta ievākšanai ir admin **E-pasts** blokā „E-pasta rādījumi”. Manuāli to pašu dara poga **Ievākt datus no e-pasta**.
 
 ```bash
+curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/tick"
 curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://your-app.vercel.app/api/cron/fetch-emails"
 ```
 
@@ -266,6 +267,7 @@ app/
 │   ├── admin/               # settings, clients, meters, email/inbox, integrations, submissions (auth + CSRF)
 │   ├── cron/
 │   │   ├── fetch-emails/         # GET — IMAP + imports; tikai neieliktie e-pasti un piesaistītie klienti
+│   │   ├── tick/                 # GET — visi minūtes cron darbi vienā izsaukumā (CRON_SECRET)
 │   │   ├── reading-reminders/    # GET — rādījumu atgādinājumi porcijās (CRON_SECRET)
 │   │   ├── readings-report/      # GET — mēneša CSV atskaite e-pastā (CRON_SECRET)
 │   │   ├── consumption-alerts/   # GET — patēriņa e-pasti klientiem (CRON_SECRET)
@@ -336,6 +338,12 @@ Cursor rules:
 ### Unreleased
 
 - (none)
+
+### v1.0.64
+
+- **Active CPU** — tukšie cron palaidieni vairs nelasa visu mēneša rādījumu un e-pastu masu
+- **Cron** — viens `GET /api/cron/tick` katru minūti izdara atgādinājumus, atskaiti, patēriņu un pārsūtīšanu; iesūtni lasa ne biežāk kā reizi 15 minūtēs
+- **E-pasti** — jau pārsūtītie netiek importēti atkārtoti, un saraksts ielādē tikai piesaistītos klientus
 
 ### v1.0.63
 
